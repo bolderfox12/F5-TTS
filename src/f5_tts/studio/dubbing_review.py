@@ -12,11 +12,13 @@ from uuid import UUID, uuid4
 import soundfile as sf
 from pydantic import BaseModel, Field
 
-from f5_tts.studio import chatterbox_backend as chatterbox, gemini_tts, google_cloud_tts, qwen3_tts_backend as qwen3_tts
+from f5_tts.studio import chatterbox_backend as chatterbox
+from f5_tts.studio import gemini_tts, google_cloud_tts
+from f5_tts.studio import qwen3_tts_backend as qwen3_tts
 from f5_tts.studio.adr_audio import HUMAN_TREATMENT, Take, save_take
 from f5_tts.studio.dubbing_transcript import repeated_text
-from f5_tts.studio.script_review import shorten_dubbing_line
 from f5_tts.studio.music_library import resolve_music
+from f5_tts.studio.script_review import shorten_dubbing_line
 from f5_tts.studio.video_dubbing import _convert, _publish_video, _tools, dubbing_stems
 from f5_tts.studio.video_probe import VIDEO_INPUT, video_media_info
 
@@ -331,7 +333,12 @@ class DubbingProject:
                             if model == google_cloud_tts.MODEL_ID:
                                 speaking_rate = options[0] if options else 1.0
                                 google_cloud_tts.synthesize(
-                                    text, language, reference, transcript, cloud_auth, output,
+                                    text,
+                                    language,
+                                    reference,
+                                    transcript,
+                                    cloud_auth,
+                                    output,
                                     speaking_rate=speaking_rate,
                                 )
                             else:
@@ -404,14 +411,10 @@ class DubbingProject:
                             offline=bool(data.get("offline")),
                             on_progress=lambda count, previous=finished: report(previous + count),
                             on_status=(
-                                (lambda percent, message: on_progress(percent / 100, message))
-                                if on_progress
-                                else None
+                                (lambda percent, message: on_progress(percent / 100, message)) if on_progress else None
                             ),
                             on_log=(
-                                (lambda message: on_progress(0.45, f"Qwen3-TTS · {message}"))
-                                if on_progress
-                                else None
+                                (lambda message: on_progress(0.45, f"Qwen3-TTS · {message}")) if on_progress else None
                             ),
                             cancel_event=cancel_event,
                         )
@@ -527,7 +530,9 @@ class DubbingProject:
 
         with self._lock:
             report(0.05, "Conferindo os tempos e o roteiro…")
-            return self._export(request, preview=preview, report=report, gemini_key=gemini_key, cancel_event=cancel_event)
+            return self._export(
+                request, preview=preview, report=report, gemini_key=gemini_key, cancel_event=cancel_event
+            )
 
     def _background(self, ffmpeg, directory, *, cancel_event=None):
         output = self.directory / "background.wav"
@@ -636,7 +641,9 @@ class DubbingProject:
 
         with tempfile.TemporaryDirectory(prefix="export-", dir=self.directory) as folder:
             directory = Path(folder)
-            music_path = resolve_music(self.service, request.background_music_id) if request.background_music_id else None
+            music_path = (
+                resolve_music(self.service, request.background_music_id) if request.background_music_id else None
+            )
             voice_tracks = list(tracks)
             background_track = None
             if request.background_volume:

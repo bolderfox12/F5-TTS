@@ -56,14 +56,18 @@ def check_connection(url, model_name="f5_tts", timeout=5):
             response = client.get(f"{base}/v2/models/{quote(safe_model, safe='')}/ready")
             response.raise_for_status()
     except httpx.HTTPError as error:
-        raise RuntimeError(f"Não foi possível conectar ao Triton ou o modelo {safe_model!r} não está pronto: {error}") from error
+        raise RuntimeError(
+            f"Não foi possível conectar ao Triton ou o modelo {safe_model!r} não está pronto: {error}"
+        ) from error
     return True
 
 
 def synthesize(url, reference_path, reference_text, target_text, destination, model_name="f5_tts", timeout=300):
     """Generate one WAV from a Triton TensorRT-LLM model using its v2 HTTP API."""
     if not reference_text or not reference_text.strip():
-        raise ValueError("O TensorRT-LLM precisa da transcrição do áudio de referência. Informe o texto falado na referência.")
+        raise ValueError(
+            "O TensorRT-LLM precisa da transcrição do áudio de referência. Informe o texto falado na referência."
+        )
     if not target_text or not target_text.strip():
         raise ValueError("O texto para sintetizar está vazio.")
     audio, sample_rate = sf.read(reference_path, dtype="float32", always_2d=True)

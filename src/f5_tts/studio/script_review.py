@@ -221,7 +221,15 @@ def translate_dubbing_line(
 
 
 def ask_about_dubbing_line(
-    service, question, source_text, translation, source_language, target_language, provider, context=(), history=(),
+    service,
+    question,
+    source_text,
+    translation,
+    source_language,
+    target_language,
+    provider,
+    context=(),
+    history=(),
     api_key="",
 ):
     if provider not in ("gemini", "openai"):
@@ -313,7 +321,15 @@ def analyze_gemini_reference(wav, api_key="", model="", locale="pt-BR"):
 
 
 def transcribe_gemini_dialogue(
-    audio, duration, language, api_key, model="", *, recovery=None, allow_empty=False, speaker_count=None,
+    audio,
+    duration,
+    language,
+    api_key,
+    model="",
+    *,
+    recovery=None,
+    allow_empty=False,
+    speaker_count=None,
     return_language=False,
 ):
     """Request timestamped speech and anonymous speaker IDs from Gemini."""

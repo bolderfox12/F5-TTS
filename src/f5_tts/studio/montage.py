@@ -17,6 +17,7 @@ from f5_tts.studio.video_dubbing import VIDEO_EXTENSIONS, _convert, _publish_vid
 from f5_tts.studio.video_editor import MUSIC_EXTENSIONS, MUSIC_INPUT
 from f5_tts.studio.video_probe import VIDEO_INPUT, video_media_info
 
+
 TRACKS = {"video": ("V1", "V2"), "audio": ("A1", "A2"), "caption": ("CC",), "text": ("TX",)}
 PROFILES = {
     "480p": (854, 480),

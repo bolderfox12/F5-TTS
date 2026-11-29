@@ -1,6 +1,7 @@
 """Speech activity detection and gap recovery windows for transcription."""
 
 import math
+
 import numpy as np
 
 

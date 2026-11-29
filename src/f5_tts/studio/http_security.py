@@ -50,6 +50,7 @@ class StudioBrowserBoundary:
                 return await self.reject(scope, receive, send, 413, "Upload exceeds the size limit.")
 
         if scope["type"] == "http":
+
             async def send_with_security_headers(message):
                 if message["type"] == "http.response.start":
                     existing = list(message.get("headers", []))

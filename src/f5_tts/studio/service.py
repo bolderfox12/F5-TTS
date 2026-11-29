@@ -22,7 +22,8 @@ import soundfile as sf
 import torch
 
 from f5_tts.audio import local_audio_input
-from f5_tts.studio import chatterbox_backend as chatterbox, qwen3_tts_backend as qwen3_tts
+from f5_tts.studio import chatterbox_backend as chatterbox
+from f5_tts.studio import qwen3_tts_backend as qwen3_tts
 from f5_tts.studio.i18n import INTERFACE_LANGUAGES, translate
 from f5_tts.studio.local_tools import LocalTools
 from f5_tts.studio.story_tools import StoryTools
@@ -380,7 +381,9 @@ class StudioService(StoryTools, LocalTools):
             self.write(data)
         return voice
 
-    def settings(self, device, steps, speed, precision=None, tensorrt_enabled=None, tensorrt_url=None, tensorrt_model=None):
+    def settings(
+        self, device, steps, speed, precision=None, tensorrt_enabled=None, tensorrt_url=None, tensorrt_model=None
+    ):
         if device not in ("auto", "cpu", "cuda") or int(steps) not in (16, 32, 48) or not 0.3 <= float(speed) <= 2:
             raise ValueError("Configuração inválida.")
         if device == "cuda" and not torch.cuda.is_available():
@@ -413,7 +416,9 @@ class StudioService(StoryTools, LocalTools):
         from f5_tts.studio.tensorrt_backend import check_connection
 
         settings = self.read()["settings"]
-        return check_connection(url if url is not None else settings.get("tensorrt_url", ""), settings.get("tensorrt_model", "f5_tts"))
+        return check_connection(
+            url if url is not None else settings.get("tensorrt_url", ""), settings.get("tensorrt_model", "f5_tts")
+        )
 
     def hardware(self):
         if self._hardware_cache is None:
@@ -937,7 +942,9 @@ class StudioService(StoryTools, LocalTools):
             selected_speed = settings["speed"] if speech_speed is None else float(speech_speed)
             using_tensorrt = bool(settings.get("tensorrt_enabled")) and not using_chatterbox and not using_qwen3
             if using_tensorrt and (project or checkpoint or model_id != "original"):
-                raise ValueError("O TensorRT configurado atende ao F5-TTS v1 Base original. Desative-o para usar modelos salvos ou treinados.")
+                raise ValueError(
+                    "O TensorRT configurado atende ao F5-TTS v1 Base original. Desative-o para usar modelos salvos ou treinados."
+                )
             version = self.model_version(checkpoint)
             if using_qwen3:
                 self._release_speech_model(keep_qwen=True)
@@ -1002,12 +1009,18 @@ class StudioService(StoryTools, LocalTools):
                     )
                 elif using_tensorrt:
                     if not transcript or not transcript.strip():
-                        raise ValueError("Para usar TensorRT, selecione uma voz salva com transcrição ou informe o texto do áudio de referência.")
+                        raise ValueError(
+                            "Para usar TensorRT, selecione uma voz salva com transcrição ou informe o texto do áudio de referência."
+                        )
                     update_progress(True, 8, "Sintetizando pelo servidor TensorRT-LLM.")
                     from f5_tts.studio.tensorrt_backend import synthesize
 
                     synthesize(
-                        settings.get("tensorrt_url", ""), reference, transcript, spoken_text, source,
+                        settings.get("tensorrt_url", ""),
+                        reference,
+                        transcript,
+                        spoken_text,
+                        source,
                         settings.get("tensorrt_model", "f5_tts"),
                     )
                 else:
@@ -1160,7 +1173,13 @@ class StudioService(StoryTools, LocalTools):
                     raise chatterbox.SynthesisCancelled
                 self.set_generation_status(True, 92, "Finalizando e exportando o áudio.")
                 self._export_generated_audio(
-                    joined, target, output_format, output_quality, noise_reduction, stereo, remove_silence=remove_silence
+                    joined,
+                    target,
+                    output_format,
+                    output_quality,
+                    noise_reduction,
+                    stereo,
+                    remove_silence=remove_silence,
                 )
             self.set_generation_status(True, 98, "Registrando o áudio concluído.")
             entry = {
@@ -1440,7 +1459,9 @@ class StudioService(StoryTools, LocalTools):
                 suffix = ext_path.suffix.lower()
                 if suffix in allowed_suffixes and ext_path.is_file():
                     stat = ext_path.stat()
-                    _append_entry(str(ext_path), ext_path.name, ext_path.parent.name, suffix, stat.st_size, stat.st_mtime)
+                    _append_entry(
+                        str(ext_path), ext_path.name, ext_path.parent.name, suffix, stat.st_size, stat.st_mtime
+                    )
             except OSError:
                 continue
 

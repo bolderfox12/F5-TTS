@@ -60,15 +60,15 @@ def main():
             if end > start:
                 turns.append({"start": start, "end": end, "speaker": speaker})
         if not turns:
-            raise ValueError("Sortformer não detectou falas nesse áudio. Tente separar a voz do fundo ou usar o método atual.")
+            raise ValueError(
+                "Sortformer não detectou falas nesse áudio. Tente separar a voz do fundo ou usar o método atual."
+            )
         emit(0.98, "Diarização NVIDIA concluída.")
         print(json.dumps({"turns": turns}, ensure_ascii=False), flush=True)
     except Exception as error:
         trace = traceback.format_exc()
         frames = re.findall(r'File "([^"\n]+)", line (\d+), in ([^\n]+)', trace)
-        location = " → ".join(
-            f"{path.rsplit('/', 1)[-1]}:{line} {function}" for path, line, function in frames[-3:]
-        )
+        location = " → ".join(f"{path.rsplit('/', 1)[-1]}:{line} {function}" for path, line, function in frames[-3:])
         detail = f"{error} · etapa interna: {location}" if location else str(error)
         print(json.dumps({"error": detail, "traceback": trace}, ensure_ascii=False), flush=True)
         raise

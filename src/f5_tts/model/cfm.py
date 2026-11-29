@@ -10,8 +10,8 @@ d - dimension
 
 from __future__ import annotations
 
-from random import random
 import threading
+from random import random
 from typing import Callable
 
 import torch
@@ -30,6 +30,7 @@ from f5_tts.model.utils import (
     list_str_to_tensor,
     mask_from_frac_lengths,
 )
+
 
 _CUDA_GRAPH_LOCK = threading.Lock()
 

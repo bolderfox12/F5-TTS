@@ -5,6 +5,7 @@ import re
 
 import numpy as np
 
+
 DISTORTION_CENTER = {
     "x": ("Centro horizontal (%)", 0, 100, 50),
     "y": ("Centro vertical (%)", 0, 100, 50),

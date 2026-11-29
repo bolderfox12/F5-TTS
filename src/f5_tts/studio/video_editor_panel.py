@@ -7,8 +7,8 @@ from nicegui import ui
 
 from f5_tts.studio.audio_cleanup import audio_cleanup_handoff_url
 from f5_tts.studio.local_tools import srt_time
-from f5_tts.studio.music_library import delete_music, list_music, resolve_music
 from f5_tts.studio.montage_page import send_to_video_editor
+from f5_tts.studio.music_library import delete_music, list_music, resolve_music
 from f5_tts.studio.video_dubbing import VIDEO_EXTENSIONS, VIDEO_LIMIT
 from f5_tts.studio.video_editor import (
     MUSIC_EXTENSIONS,
@@ -313,7 +313,9 @@ def video_editor(
                     ui.button(t("Apagar música selecionada"), icon="delete", on_click=delete_selected_music).props(
                         "flat no-caps color=negative"
                     )
-                    ui.button(t("Abrir biblioteca"), icon="library_music", on_click=lambda: ui.navigate.to("/music-library")).props("flat")
+                    ui.button(
+                        t("Abrir biblioteca"), icon="library_music", on_click=lambda: ui.navigate.to("/music-library")
+                    ).props("flat")
 
             with ui.expansion(t("Editar legendas"), icon="subtitles").classes("w-full"):
                 ui.label(

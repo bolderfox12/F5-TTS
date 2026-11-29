@@ -17,7 +17,8 @@ import torch
 import torchaudio
 
 from f5_tts.audio import local_audio_input
-from f5_tts.studio import chatterbox_backend as chatterbox, qwen3_tts_backend as qwen3_tts
+from f5_tts.studio import chatterbox_backend as chatterbox
+from f5_tts.studio import qwen3_tts_backend as qwen3_tts
 from f5_tts.studio.dubbing_transcript import normalized_words, repeated_text, same_timed_line
 from f5_tts.studio.transcription_gaps import merge_recovered, recovery_windows, speech_band, speech_segments
 
@@ -119,9 +120,7 @@ def _build_faster_whisper_asr(model_id, cuda, offline):
     try:
         from faster_whisper import WhisperModel
     except Exception:
-        logging.getLogger(__name__).info(
-            "faster-whisper is not installed; using the Transformers ASR backend instead."
-        )
+        logging.getLogger(__name__).info("faster-whisper is not installed; using the Transformers ASR backend instead.")
         return None
     try:
         model = WhisperModel(
@@ -131,7 +130,9 @@ def _build_faster_whisper_asr(model_id, cuda, offline):
             local_files_only=offline,
         )
     except Exception:
-        logging.getLogger(__name__).warning("faster-whisper unavailable for %s; falling back to transformers.", model_id)
+        logging.getLogger(__name__).warning(
+            "faster-whisper unavailable for %s; falling back to transformers.", model_id
+        )
         return None
 
     class _FasterWhisperAdapter:
@@ -644,9 +645,7 @@ class LocalTools:
                     return {"raw": audio, "sampling_rate": 16000}
 
                 call_options = {
-                    "return_timestamps": ("word" if short_lines else True)
-                    if model_id != KOTOBA_WHISPER_JA
-                    else True,
+                    "return_timestamps": ("word" if short_lines else True) if model_id != KOTOBA_WHISPER_JA else True,
                     "generate_kwargs": options,
                 }
                 # Only enable experimental seq2seq chunking if a single slice exceeds Whisper's 30 s window.
@@ -666,10 +665,7 @@ class LocalTools:
                         result = asr(audio_input(), **call_options)
                     except (RuntimeError, ValueError) as fallback_error:
                         fallback_message = str(fallback_error).lower()
-                        if (
-                            "torch.cat()" not in fallback_message
-                            or "non-empty list of tensors" not in fallback_message
-                        ):
+                        if "torch.cat()" not in fallback_message or "non-empty list of tensors" not in fallback_message:
                             raise
                         midpoint = len(audio) // 2
                         if length <= 0.75 or midpoint <= 0 or midpoint >= len(audio):

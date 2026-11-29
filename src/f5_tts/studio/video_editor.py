@@ -10,6 +10,7 @@ from f5_tts.studio.local_tools import subtitles
 from f5_tts.studio.video_dubbing import VIDEO_EXTENSIONS, VIDEO_LIMIT, _convert, _publish_video
 from f5_tts.studio.video_probe import VIDEO_INPUT, video_media_info
 
+
 MUSIC_EXTENSIONS = (".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac")
 MUSIC_INPUT = ("-protocol_whitelist", "file", "-format_whitelist", "wav,mp3,flac,ogg,mov,aac")
 CAPTION_STYLES = {

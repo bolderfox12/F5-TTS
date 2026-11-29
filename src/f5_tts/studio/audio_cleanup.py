@@ -154,9 +154,7 @@ def export_cleaned_video(
     arguments = ["-i", source, "-i", voice]
     if music_path:
         arguments.extend(["-stream_loop", "-1", "-i", music_path])
-        filters.append(
-            f"[2:a]volume={max(0.0, min(float(music_volume), 2.0))},atrim=duration={duration:.3f}[music]"
-        )
+        filters.append(f"[2:a]volume={max(0.0, min(float(music_volume), 2.0))},atrim=duration={duration:.3f}[music]")
         if auto_duck:
             filters.append("[music][voice]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=500[ducked]")
             filters.append("[voice][ducked]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[aout]")

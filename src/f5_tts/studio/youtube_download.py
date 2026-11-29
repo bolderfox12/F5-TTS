@@ -1,7 +1,6 @@
 """Download publicly available YouTube videos for local editing."""
 
 import shutil
-from pathlib import Path
 from urllib.parse import urlparse
 from uuid import uuid4
 
@@ -58,7 +57,7 @@ def download_youtube_video(service, url, max_height=1080, download_mode="video",
 
     options = {
         "format": (
-            f"bestaudio/best"
+            "bestaudio/best"
             if download_mode == "mp3"
             else f"bestvideo[height<={max_height}]+bestaudio/best[height<={max_height}]/best"
         ),
@@ -76,9 +75,7 @@ def download_youtube_video(service, url, max_height=1080, download_mode="video",
         "socket_timeout": 30,
     }
     if download_mode == "mp3":
-        options["postprocessors"] = [
-            {"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "0"}
-        ]
+        options["postprocessors"] = [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "0"}]
     else:
         options["merge_output_format"] = "mp4"
     try:

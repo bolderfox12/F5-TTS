@@ -3,8 +3,8 @@
 import json
 import re
 from datetime import datetime, timedelta, timezone
-from uuid import uuid4
 from urllib.parse import parse_qs, urlparse
+from uuid import uuid4
 
 import httpx
 from nicegui import ui
@@ -377,12 +377,12 @@ def register_youtube_studio(service, shell, action):
                 ui.label(
                     t("Baixe vídeos públicos que você tem direito de usar e leve-os para a edição local.")
                 ).classes("studio-muted text-sm")
-                download_url = ui.input(
-                    t("Link do vídeo"), placeholder="https://www.youtube.com/watch?v=..."
-                ).props("outlined").classes("w-full")
-                download_mode = ui.radio(
-                    {"video": t("Vídeo"), "mp3": "MP3"}, value="video"
-                ).props("inline")
+                download_url = (
+                    ui.input(t("Link do vídeo"), placeholder="https://www.youtube.com/watch?v=...")
+                    .props("outlined")
+                    .classes("w-full")
+                )
+                download_mode = ui.radio({"video": t("Vídeo"), "mp3": "MP3"}, value="video").props("inline")
                 download_resolution = ui.select(
                     {720: "Até 720p", 1080: "Até 1080p", 2160: "Até 4K"},
                     value=1080,
@@ -460,15 +460,11 @@ def register_youtube_studio(service, shell, action):
                         download_progress.set_visibility(False)
 
                 with ui.row().classes("w-full items-center gap-3"):
-                    download_button = ui.button(
-                        t("Baixar vídeo"), icon="download", on_click=download_video
-                    )
+                    download_button = ui.button(t("Baixar vídeo"), icon="download", on_click=download_video)
                     ui.button(
                         t("Salvar no computador"),
                         icon="file_download",
-                        on_click=lambda: ui.download.file(download_result["path"])
-                        if download_result["path"]
-                        else None,
+                        on_click=lambda: ui.download.file(download_result["path"]) if download_result["path"] else None,
                     ).props("outline")
                     ui.button(
                         t("Enviar ao limpar áudio"),

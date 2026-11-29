@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 from textwrap import wrap
 
+
 MODEL_06B_ID = "qwen3-tts-0.6b-base"
 MODEL_17B_ID = "qwen3-tts-1.7b-base"
 MODEL_IDS = (MODEL_06B_ID, MODEL_17B_ID)
@@ -409,6 +410,7 @@ def _patch_static_layer_compat():
     """Bridge transformers 4.57 StaticLayer.lazy_initialization(k) with faster-qwen3-tts (k, v)."""
     try:
         import inspect
+
         from transformers.cache_utils import StaticLayer
 
         original = StaticLayer.lazy_initialization
@@ -440,9 +442,7 @@ def _load_model(repo_id, device, *, offline=False):
             from faster_qwen3_tts import FasterQwen3TTS
 
             torch.set_float32_matmul_precision("high")
-            model = FasterQwen3TTS.from_pretrained(
-                local_dir, device="cuda", dtype=dtype, max_seq_len=FAST_MAX_SEQ_LEN
-            )
+            model = FasterQwen3TTS.from_pretrained(local_dir, device="cuda", dtype=dtype, max_seq_len=FAST_MAX_SEQ_LEN)
             _emit_log(f"Modelo carregado com aceleração CUDA Graph (faster-qwen3-tts, seq={FAST_MAX_SEQ_LEN}).")
             return model, True
         except Exception as error:
@@ -569,8 +569,7 @@ def _process_request(request, loaded):
                 wave = np.asarray(wavs[0], dtype=np.float32).reshape(-1)
                 chunks.append(wave)
                 _emit_log(
-                    f"Parte sintetizada: {len(wave) / sample_rate:.1f}s de áudio em "
-                    f"{time.monotonic() - started:.1f}s."
+                    f"Parte sintetizada: {len(wave) / sample_rate:.1f}s de áudio em {time.monotonic() - started:.1f}s."
                 )
             combined = np.concatenate(chunks) if len(chunks) > 1 else chunks[0]
             sf.write(draft, combined, sample_rate, format="WAV", subtype="FLOAT")

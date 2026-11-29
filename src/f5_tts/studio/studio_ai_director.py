@@ -184,13 +184,13 @@ def _system_prompt(service, mode):
         "Você pode conversar, criar roteiros e também controlar o Studio retornando uma ação opcional no final da resposta.\n"
         "Quando o usuário pedir para abrir uma tela, mudar passos/idioma ou gerar um áudio, inclua EXATAMENTE UM bloco JSON no final no formato:\n"
         "```studio_action\n"
-        "{\"type\": \"navigate\", \"route\": \"/video-dubbing\", \"label\": \"Abrir Dublagem por IA\"}\n"
+        '{"type": "navigate", "route": "/video-dubbing", "label": "Abrir Dublagem por IA"}\n'
         "```\n"
         "Ações suportadas:\n"
-        "- {\"type\": \"navigate\", \"route\": \"<uma das rotas do Studio>\", \"label\": \"<texto curto do botão>\"}\n"
-        "- {\"type\": \"generate_audio\", \"text\": \"<texto limpo pronto para narrar>\", \"label\": \"Gerar áudio agora\"}\n"
-        "- {\"type\": \"set_steps\", \"steps\": 16|32|48, \"label\": \"Aplicar etapas\"}\n"
-        "- {\"type\": \"set_language\", \"locale\": \"pt-BR\"|\"en-US\"|\"es\"|\"fr\"|\"de\"|\"zh-CN\"|\"ja\", \"label\": \"Alterar idioma\"}\n"
+        '- {"type": "navigate", "route": "<uma das rotas do Studio>", "label": "<texto curto do botão>"}\n'
+        '- {"type": "generate_audio", "text": "<texto limpo pronto para narrar>", "label": "Gerar áudio agora"}\n'
+        '- {"type": "set_steps", "steps": 16|32|48, "label": "Aplicar etapas"}\n'
+        '- {"type": "set_language", "locale": "pt-BR"|"en-US"|"es"|"fr"|"de"|"zh-CN"|"ja", "label": "Alterar idioma"}\n'
         "Se não houver ação a executar, responda normalmente sem bloco JSON. Seja claro, conciso e útil.\n"
         f"Contexto do Studio:\n{ctx}"
     )

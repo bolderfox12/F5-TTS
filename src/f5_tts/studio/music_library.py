@@ -107,12 +107,16 @@ def register_music_library_page(service, shell, action):
                         source.unlink(missing_ok=True)
                         uploader.reset()
 
-                uploader = ui.upload(
-                    label=t("Enviar música"),
-                    auto_upload=True,
-                    max_file_size=MUSIC_LIMIT,
-                    on_upload=upload_music,
-                ).props(f'accept="{",".join(sorted(MUSIC_EXTENSIONS))}"').classes("w-full")
+                uploader = (
+                    ui.upload(
+                        label=t("Enviar música"),
+                        auto_upload=True,
+                        max_file_size=MUSIC_LIMIT,
+                        on_upload=upload_music,
+                    )
+                    .props(f'accept="{",".join(sorted(MUSIC_EXTENSIONS))}"')
+                    .classes("w-full")
+                )
 
                 tracks = ui.column().classes("w-full gap-3")
 
@@ -134,7 +138,10 @@ def register_music_library_page(service, shell, action):
                                 async def remove(identifier=item["id"]):
                                     result = await action(delete_music, service, identifier)
                                     if result is not None:
-                                        ui.notify(t("Música removida da biblioteca: {value_0}", value_0=result), type="positive")
+                                        ui.notify(
+                                            t("Música removida da biblioteca: {value_0}", value_0=result),
+                                            type="positive",
+                                        )
                                         refresh()
 
                                 ui.button(t("Apagar música"), icon="delete", on_click=remove).props(

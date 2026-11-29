@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from f5_tts.studio.script_review import local_review_models, request_text
 
+
 PROMPTS = {
     "clean": "Extract only posts present in the supplied material. Return JSON {posts:[{title,comments,upvotes}]}. Do not infer or invent missing numbers. Ignore usernames, dates and interface text. Keep at most 100 posts.",
     "audience": "Analyze only the supplied post data. Return JSON {pains:[...], desires:[...], practical_needs:[...], patterns:[...]}. Clearly say when counts or evidence are insufficient. Do not invent demographics or represent this sample as all Reddit users.",

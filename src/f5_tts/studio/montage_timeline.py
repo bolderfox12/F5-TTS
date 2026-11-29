@@ -1,6 +1,7 @@
 """Interactive timeline for the advanced video editor."""
 
 from nicegui.element import Element
+
 from f5_tts.studio.montage import video_tracks
 
 

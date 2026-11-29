@@ -2,8 +2,8 @@
 
 from nicegui import ui
 
-from f5_tts.studio.local_tools import srt_time
 from f5_tts.studio.dubbing_transcript import needs_translation_review
+from f5_tts.studio.local_tools import srt_time
 from f5_tts.studio.vocal_profiles import PROFILE_ICONS, PROFILE_LABELS, profile_check_status
 
 
@@ -64,8 +64,9 @@ def speech_card(
         )
         with ui.row().classes("w-full items-center"):
             if select:
-                ui.checkbox(t("Selecionar para atribuição em lote"), value=selected,
-                            on_change=lambda event: select(event.value)).set_enabled(not busy)
+                ui.checkbox(
+                    t("Selecionar para atribuição em lote"), value=selected, on_change=lambda event: select(event.value)
+                ).set_enabled(not busy)
             ui.checkbox(
                 t("Incluir na dublagem"),
                 value=include,
@@ -142,9 +143,11 @@ def speech_card(
             ui.textarea(
                 t("Transcrição original"), value=row["text"], on_change=lambda event: change("text", event.value)
             ).props("outlined dense autogrow").set_enabled(not busy)
-            translated_editor = ui.textarea(t("Texto traduzido"), value=translated, on_change=replace_translation).props(
-                "outlined dense autogrow"
-            ).set_enabled(not busy)
+            translated_editor = (
+                ui.textarea(t("Texto traduzido"), value=translated, on_change=replace_translation)
+                .props("outlined dense autogrow")
+                .set_enabled(not busy)
+            )
         if translate_line:
 
             async def translate_this_line():
@@ -171,9 +174,11 @@ def speech_card(
                                 ui.label(message["text"]).classes("whitespace-pre-wrap")
 
                 show_chat()
-                question = ui.textarea(t("Sua pergunta sobre esta fala")).props(
-                    "outlined dense autogrow maxlength=2000"
-                ).classes("w-full")
+                question = (
+                    ui.textarea(t("Sua pergunta sobre esta fala"))
+                    .props("outlined dense autogrow maxlength=2000")
+                    .classes("w-full")
+                )
 
                 async def ask():
                     prompt = (question.value or "").strip()
@@ -231,11 +236,15 @@ def speech_card(
                     mini_player = (
                         ui.audio(preview[0] if preview else "").props("preload=none").classes("w-full max-w-sm")
                     )
-                generate_button = ui.button(
-                    t("Regerar fala") if preview else t("Gerar áudio"),
-                    icon="refresh" if preview else "record_voice_over",
-                    on_click=regenerate,
-                ).props("outline no-caps").set_enabled(not busy)
+                generate_button = (
+                    ui.button(
+                        t("Regerar fala") if preview else t("Gerar áudio"),
+                        icon="refresh" if preview else "record_voice_over",
+                        on_click=regenerate,
+                    )
+                    .props("outline no-caps")
+                    .set_enabled(not busy)
+                )
 
             if shorten:
                 ui.button(t("Encurtar fala com Gemini"), icon="translate", on_click=shorten).props(

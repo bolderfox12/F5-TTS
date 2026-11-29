@@ -1,14 +1,15 @@
 """F5 Studio — Modern interface for voice synthesis, dubbing, video editing, and AI direction."""
 
 import argparse
-from datetime import datetime
 import hashlib
 import json
+from datetime import datetime
 from pathlib import Path
 
-from nicegui import app, run, ui
+from nicegui import run, ui
 
-from f5_tts.studio import chatterbox_backend as chatterbox, qwen3_tts_backend as qwen3_tts
+from f5_tts.studio import chatterbox_backend as chatterbox
+from f5_tts.studio import qwen3_tts_backend as qwen3_tts
 from f5_tts.studio.app import register_pages as register_core_pages
 from f5_tts.studio.file_pages import format_bytes, format_time
 from f5_tts.studio.i18n import INTERFACE_LANGUAGES
@@ -1096,9 +1097,7 @@ def make_shell_v2(service, *, classic_port=None):
         else "CPU Local"
     )
     all_routes = [
-        (group, title, icon, route, desc)
-        for group, items in NAV_GROUPS_V2
-        for title, icon, route, desc in items
+        (group, title, icon, route, desc) for group, items in NAV_GROUPS_V2 for title, icon, route, desc in items
     ] + [("SISTEMA", "Configurações", "settings", "/settings", "GPU, etapas, pronúncia, cache offline e TensorRT")]
 
     def shell(section, *, local_navigation=None):
@@ -1275,7 +1274,6 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
         data = service.read()
         hardware = service.hardware()
         voices = data.get("voices", [])
-        history = data.get("history", [])
         models = service.models()
         settings = data.get("settings", {})
         prefs = load_director_prefs(service)
@@ -1346,7 +1344,9 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                             ).classes("text-xs font-mono " + ("text-teal-400" if ol_models else "text-amber-400"))
                             ol_select = ui.select(
                                 ol_models,
-                                value=prefs["models"].get("ollama") if prefs["models"].get("ollama") in ol_models else (ol_models[0] if ol_models else None),
+                                value=prefs["models"].get("ollama")
+                                if prefs["models"].get("ollama") in ol_models
+                                else (ol_models[0] if ol_models else None),
                                 label=t("Modelo instalado no Ollama"),
                             ).props("outlined dense")
 
@@ -1376,9 +1376,15 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
 
                             with ui.row().classes("w-full justify-between flex-wrap gap-2 pt-1"):
                                 with ui.row().classes("gap-2"):
-                                    ui.button(t("Atualizar modelos"), icon="refresh", on_click=refresh_ollama).props("flat no-caps")
-                                    ui.button(t("Testar conexão"), icon="lan", on_click=test_ollama).props("outline no-caps")
-                                ui.button(t("Usar IA Local"), icon="check", on_click=activate_ollama).props("unelevated no-caps")
+                                    ui.button(t("Atualizar modelos"), icon="refresh", on_click=refresh_ollama).props(
+                                        "flat no-caps"
+                                    )
+                                    ui.button(t("Testar conexão"), icon="lan", on_click=test_ollama).props(
+                                        "outline no-caps"
+                                    )
+                                ui.button(t("Usar IA Local"), icon="check", on_click=activate_ollama).props(
+                                    "unelevated no-caps"
+                                )
 
                     # --- Cloud Providers (Gemini / OpenAI / Anthropic) ---
                     for prov_key, tab_ref, placeholder_key in (
@@ -1448,16 +1454,17 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
 
                                 with ui.row().classes("w-full justify-between flex-wrap gap-2 pt-1"):
                                     with ui.row().classes("gap-2"):
-                                        ui.button(t("Testar conexão"), icon="lan", on_click=test_cloud).props("outline no-caps")
-                                        ui.button(t("Remover chave"), icon="delete_outline", on_click=remove_cloud).props(
-                                            "flat no-caps color=red-4"
+                                        ui.button(t("Testar conexão"), icon="lan", on_click=test_cloud).props(
+                                            "outline no-caps"
                                         )
+                                        ui.button(
+                                            t("Remover chave"), icon="delete_outline", on_click=remove_cloud
+                                        ).props("flat no-caps color=red-4")
                                     ui.button(t("Salvar e ativar"), icon="check", on_click=save_cloud).props(
                                         "unelevated no-caps"
                                     )
 
             # ===== HERO STAGE & CENTRAL AI OMNI-CONSOLE =====
-            voice_by_id = {v["id"]: v for v in voices}
             player_state = {
                 "path": "",
                 "title": "",
@@ -1486,7 +1493,9 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                             )
                             ui.label(gpu_short).classes("font-mono text-[11px]")
                             ui.label("·").classes("opacity-40")
-                            ui.label(f"{settings.get('steps', 32)} {t('etapas')}").classes("font-mono text-[11px] text-teal-400")
+                            ui.label(f"{settings.get('steps', 32)} {t('etapas')}").classes(
+                                "font-mono text-[11px] text-teal-400"
+                            )
                     ui.label(t("O que vamos criar hoje?")).classes("v2-shimmer-title")
                     ui.label(
                         t("Fale instantaneamente com suas vozes ou comande sua IA local e na nuvem no mesmo estúdio.")
@@ -1520,9 +1529,15 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                                 send_btn.set_text(t("Criar / Enviar"))
                                 send_btn.props("icon=arrow_upward")
                             placeholders = {
-                                "tts": t("Digite ou cole o texto para narrar imediatamente na GPU com a voz selecionada…"),
-                                "assistant": t("Peça para abrir qualquer tela, criar roteiro, gerar áudio ou ajustar configurações…"),
-                                "audio": t("Descreva a fala ou ideia — a IA escreve o texto natural e já gera o áudio com a voz escolhida…"),
+                                "tts": t(
+                                    "Digite ou cole o texto para narrar imediatamente na GPU com a voz selecionada…"
+                                ),
+                                "assistant": t(
+                                    "Peça para abrir qualquer tela, criar roteiro, gerar áudio ou ajustar configurações…"
+                                ),
+                                "audio": t(
+                                    "Descreva a fala ou ideia — a IA escreve o texto natural e já gera o áudio com a voz escolhida…"
+                                ),
                                 "script": t("Descreva o tema, duração e tom do roteiro ou diálogo com personagens…"),
                                 "dubbing": t("Cole falas para adaptar tradução, emoção ou sincronia para dublagem…"),
                             }
@@ -1534,7 +1549,9 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                                     btn = (
                                         ui.button(m_label, icon=m_icon, on_click=lambda k=m_key: select_mode(k))
                                         .props("flat dense no-caps")
-                                        .classes("v2-mode-pill" + (" v2-mode-pill-active" if m_key == "assistant" else ""))
+                                        .classes(
+                                            "v2-mode-pill" + (" v2-mode-pill-active" if m_key == "assistant" else "")
+                                        )
                                     )
                                     mode_buttons[m_key] = btn
 
@@ -1555,20 +1572,32 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
 
                         # Always-accessible Voice Orb & TTS Engine Strip
                         with ui.row().classes("w-full items-center gap-2 flex-wrap"):
-                            console_voice_orb = ui.element("div").classes("v2-voice-orb v2-voice-orb-sm").style(
-                                _voice_orb_style(voice_options.get(default_voice, "studio"))
+                            console_voice_orb = (
+                                ui.element("div")
+                                .classes("v2-voice-orb v2-voice-orb-sm")
+                                .style(_voice_orb_style(voice_options.get(default_voice, "studio")))
                             )
-                            tts_voice_sel = ui.select(
-                                voice_options or {"": t("Nenhuma voz salva (cadastre em Minhas vozes)")},
-                                value=default_voice or "",
-                                label=t("Voz ativa"),
-                            ).props("outlined dense").style("min-width:175px;flex:1 1 175px")
-                            tts_model_sel = ui.select(
-                                model_choices,
-                                value=default_tts_model,
-                                label=t("Modelo de voz"),
-                            ).props("outlined dense").style("min-width:195px;flex:1 1 195px")
-                            char_counter = ui.label(f"0 {t('caracteres')}").classes("text-[11px] font-mono studio-muted ml-auto")
+                            tts_voice_sel = (
+                                ui.select(
+                                    voice_options or {"": t("Nenhuma voz salva (cadastre em Minhas vozes)")},
+                                    value=default_voice or "",
+                                    label=t("Voz ativa"),
+                                )
+                                .props("outlined dense")
+                                .style("min-width:175px;flex:1 1 175px")
+                            )
+                            tts_model_sel = (
+                                ui.select(
+                                    model_choices,
+                                    value=default_tts_model,
+                                    label=t("Modelo de voz"),
+                                )
+                                .props("outlined dense")
+                                .style("min-width:195px;flex:1 1 195px")
+                            )
+                            char_counter = ui.label(f"0 {t('caracteres')}").classes(
+                                "text-[11px] font-mono studio-muted ml-auto"
+                            )
 
                         def _update_console_voice_orb(e=None):
                             vname = voice_options.get(tts_voice_sel.value, "studio")
@@ -1584,20 +1613,31 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                         # Bottom Control Dock (AI Brain + Easy Config + Instant Actions)
                         with ui.row().classes("w-full items-center justify-between flex-wrap gap-2"):
                             with ui.row().classes("items-center gap-2 flex-wrap"):
-                                prov_select = ui.select(
-                                    PROVIDER_LABELS,
-                                    value=console_state["provider"],
-                                ).props("outlined dense").style("width:168px")
-                                model_select = ui.select(
-                                    statuses[console_state["provider"]]["models"] or [console_state["model"] or ""],
-                                    value=console_state["model"],
-                                    with_input=True,
-                                    new_value_mode="add-unique",
-                                ).props("outlined dense").style("width:185px")
+                                prov_select = (
+                                    ui.select(
+                                        PROVIDER_LABELS,
+                                        value=console_state["provider"],
+                                    )
+                                    .props("outlined dense")
+                                    .style("width:168px")
+                                )
+                                model_select = (
+                                    ui.select(
+                                        statuses[console_state["provider"]]["models"] or [console_state["model"] or ""],
+                                        value=console_state["model"],
+                                        with_input=True,
+                                        new_value_mode="add-unique",
+                                    )
+                                    .props("outlined dense")
+                                    .style("width:185px")
+                                )
                                 ui.button(
                                     t("Configurar IA"),
                                     icon="key",
-                                    on_click=lambda: (cfg_tabs.set_value(console_state["provider"]), ai_config_dlg.open()),
+                                    on_click=lambda: (
+                                        cfg_tabs.set_value(console_state["provider"]),
+                                        ai_config_dlg.open(),
+                                    ),
                                 ).props("flat dense no-caps size=sm")
 
                             with ui.row().classes("items-center gap-2"):
@@ -1609,9 +1649,8 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                                             ui.element("span")
                                     thinking_label = ui.label(t("Pensando…")).classes("text-xs font-mono text-teal-400")
 
-                                polish_btn = (
-                                    ui.button(t("Melhorar com IA"), icon="auto_fix_high")
-                                    .props("outline dense no-caps")
+                                polish_btn = ui.button(t("Melhorar com IA"), icon="auto_fix_high").props(
+                                    "outline dense no-caps"
                                 )
                                 polish_btn.set_visibility(False)
 
@@ -1802,7 +1841,9 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                         return
                     with feed_container:
                         with ui.row().classes("w-full items-center justify-between"):
-                            ui.label(t("Resposta da IA")).classes("text-xs font-bold uppercase tracking-wider studio-muted")
+                            ui.label(t("Resposta da IA")).classes(
+                                "text-xs font-bold uppercase tracking-wider studio-muted"
+                            )
                             ui.button(
                                 t("Limpar"),
                                 icon="clear_all",
@@ -1831,7 +1872,9 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                                         ui.button(
                                             t("Ouvir no player"),
                                             icon="play_arrow",
-                                            on_click=lambda p=msg["audio_path"], tx=msg["text"], md=msg.get("model", ""): open_in_dock(
+                                            on_click=lambda p=msg["audio_path"],
+                                            tx=msg["text"],
+                                            md=msg.get("model", ""): open_in_dock(
                                                 p, tx[:90], subtitle=md, orb_seed=md, autoplay=True
                                             ),
                                         ).props("unelevated dense no-caps color=teal-5")
@@ -1947,7 +1990,9 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                             ui.icon("history", size="20px").classes("text-teal-400")
                             ui.label(t("Últimas gerações")).classes("font-bold text-base")
                         ui.button(
-                            t("Ver histórico completo"), icon="arrow_forward", on_click=lambda: ui.navigate.to("/history")
+                            t("Ver histórico completo"),
+                            icon="arrow_forward",
+                            on_click=lambda: ui.navigate.to("/history"),
                         ).props("flat dense no-caps size=sm")
 
                     recent_box = ui.column().classes("w-full gap-2")
@@ -2017,9 +2062,9 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                             with ui.row().classes("items-center gap-2"):
                                 ui.icon("spatial_audio", size="20px").classes("text-teal-400")
                                 ui.label(f"{t('Biblioteca de vozes')} ({len(voices)})").classes("font-bold text-base")
-                            ui.button(
-                                t("Nova voz"), icon="add", on_click=lambda: ui.navigate.to("/voices")
-                            ).props("flat dense no-caps size=sm")
+                            ui.button(t("Nova voz"), icon="add", on_click=lambda: ui.navigate.to("/voices")).props(
+                                "flat dense no-caps size=sm"
+                            )
 
                         voices_box = ui.column().classes("w-full gap-2")
 
@@ -2115,7 +2160,9 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                         with ui.column().classes("gap-0 min-w-0 max-w-xs"):
                             ui.label(player_state["title"]).classes("text-sm font-semibold truncate w-full")
                             if player_state["subtitle"]:
-                                ui.label(player_state["subtitle"]).classes("text-[11px] font-mono text-teal-400 truncate")
+                                ui.label(player_state["subtitle"]).classes(
+                                    "text-[11px] font-mono text-teal-400 truncate"
+                                )
                         ui.audio(
                             player_state["path"],
                             controls=True,
@@ -2148,11 +2195,19 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                 with ui.column().classes("gap-1"):
                     ui.label(t("Suas vozes e áudios de referência.")).classes("studio-title")
                     ui.label(
-                        t("Gerencie suas vozes salvas e também os áudios de referência enviados ou gravados no microfone.")
+                        t(
+                            "Gerencie suas vozes salvas e também os áudios de referência enviados ou gravados no microfone."
+                        )
                     ).classes("studio-muted text-sm")
-                search = ui.input(placeholder=t("Filtrar vozes e referências…")).props("outlined dense clearable").style("width:280px")
+                search = (
+                    ui.input(placeholder=t("Filtrar vozes e referências…"))
+                    .props("outlined dense clearable")
+                    .style("width:280px")
+                )
 
-            with ui.expansion(t("Adicionar nova voz de referência"), icon="add_circle", value=not service.read()["voices"]).classes("w-full"):
+            with ui.expansion(
+                t("Adicionar nova voz de referência"), icon="add_circle", value=not service.read()["voices"]
+            ).classes("w-full"):
                 with ui.column().classes("p-4 gap-3 w-full"):
                     name = ui.input(t("Nome da voz"), placeholder=t("Ex.: Minha narração")).props("outlined")
                     upload_status = ui.label(t("Envie uma gravação curta.")).classes("text-sm studio-muted")
@@ -2164,7 +2219,9 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                         if not consent.value:
                             ui.notify(t("Confirme a autorização para usar a gravação."), type="warning")
                             return
-                        result = await action(service.save_voice, name.value, paths[-1] if paths else "", transcript.value)
+                        result = await action(
+                            service.save_voice, name.value, paths[-1] if paths else "", transcript.value
+                        )
                         if result:
                             ui.notify(t("Voz salva."), type="positive")
                             name.set_value("")
@@ -2186,7 +2243,9 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                 if not voices:
                     with ui.card().classes("studio-card w-full items-center text-center py-6 gap-2"):
                         ui.icon("mic_none", size="34px").classes("studio-muted")
-                        ui.label(t("Nenhuma voz salva ainda. Adicione a primeira acima.")).classes("studio-muted text-sm")
+                        ui.label(t("Nenhuma voz salva ainda. Adicione a primeira acima.")).classes(
+                            "studio-muted text-sm"
+                        )
                     return
                 with ui.element("div").classes("w-full grid grid-cols-1 md:grid-cols-2 gap-4"):
                     for voice in voices:
@@ -2201,8 +2260,11 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                                     ui.button(
                                         t("Criar áudio"), icon="graphic_eq", on_click=lambda: ui.navigate.to("/create")
                                     ).props("flat dense no-caps size=sm")
-                                    with ui.dialog() as del_dialog, ui.card().classes("studio-card w-full max-w-lg gap-3"):
-                                        ui.label(f"Remover voz \"{voice['name']}\"?").classes("text-lg font-bold")
+                                    with (
+                                        ui.dialog() as del_dialog,
+                                        ui.card().classes("studio-card w-full max-w-lg gap-3"),
+                                    ):
+                                        ui.label(f'Remover voz "{voice["name"]}"?').classes("text-lg font-bold")
                                         ui.label(
                                             "Você pode remover apenas o cadastro da lista (mantendo o WAV no disco) "
                                             "ou apagar também o arquivo de áudio de referência."
@@ -2225,12 +2287,18 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                                             ui.button("Cancelar", on_click=del_dialog.close).props("flat no-caps")
                                             ui.button(
                                                 "Só remover da lista",
-                                                on_click=lambda vid=voice["id"], dlg=del_dialog: do_remove(vid, False, dlg),
+                                                on_click=lambda vid=voice["id"], dlg=del_dialog: do_remove(
+                                                    vid, False, dlg
+                                                ),
                                             ).props("outline no-caps")
                                             ui.button(
-                                                f"Apagar voz e áudio ({format_bytes(ref_size)})" if ref_size else "Apagar voz e áudio",
+                                                f"Apagar voz e áudio ({format_bytes(ref_size)})"
+                                                if ref_size
+                                                else "Apagar voz e áudio",
                                                 icon="delete",
-                                                on_click=lambda vid=voice["id"], dlg=del_dialog: do_remove(vid, True, dlg),
+                                                on_click=lambda vid=voice["id"], dlg=del_dialog: do_remove(
+                                                    vid, True, dlg
+                                                ),
                                             ).props("color=negative unelevated no-caps")
 
                                     ui.button(icon="delete_outline", on_click=del_dialog.open).props(
@@ -2263,6 +2331,7 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                         ).classes("studio-muted text-xs")
                     if rows:
                         with ui.row().classes("items-center gap-2 flex-wrap"):
+
                             def toggle_all():
                                 if len(selected_recent) == len(rows):
                                     selected_recent.clear()
@@ -2278,7 +2347,9 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
 
                             if selected_recent:
                                 with ui.dialog() as bulk_dlg, ui.card().classes("studio-card w-full max-w-lg gap-3"):
-                                    ui.label(f"Apagar {len(selected_recent)} áudio(s) de referência?").classes("text-lg font-bold")
+                                    ui.label(f"Apagar {len(selected_recent)} áudio(s) de referência?").classes(
+                                        "text-lg font-bold"
+                                    )
                                     ui.label(
                                         "Os arquivos selecionados serão removidos permanentemente do disco."
                                     ).classes("studio-muted text-sm")
@@ -2324,6 +2395,7 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                         with ui.card().classes("studio-card gap-2.5"):
                             with ui.row().classes("w-full items-center justify-between gap-2"):
                                 with ui.row().classes("items-center gap-2 min-w-0 flex-1"):
+
                                     def on_check(e, p=ref["path"]):
                                         if e.value:
                                             selected_recent.add(p)
@@ -2342,7 +2414,9 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                                 with ui.dialog() as save_dlg, ui.card().classes("studio-card w-full max-w-md gap-3"):
                                     ui.label("Salvar em Minhas vozes").classes("text-base font-bold")
                                     v_name = ui.input("Nome da voz", value=Path(ref["name"]).stem).props("outlined")
-                                    v_txt = ui.textarea("Transcrição (opcional)", value=ref.get("transcript", "")).props("outlined rows=2")
+                                    v_txt = ui.textarea(
+                                        "Transcrição (opcional)", value=ref.get("transcript", "")
+                                    ).props("outlined rows=2")
 
                                     async def save_ref(p=ref["path"], n=v_name, tx=v_txt, dlg=save_dlg):
                                         saved = await action(service.save_voice, n.value, p, tx.value)
@@ -2354,7 +2428,9 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
 
                                     with ui.row().classes("w-full justify-end gap-2"):
                                         ui.button("Cancelar", on_click=save_dlg.close).props("flat no-caps")
-                                        ui.button("Salvar voz", icon="save", on_click=save_ref).props("unelevated no-caps")
+                                        ui.button("Salvar voz", icon="save", on_click=save_ref).props(
+                                            "unelevated no-caps"
+                                        )
 
                                 ui.button("Salvar como voz", icon="bookmark_add", on_click=save_dlg.open).props(
                                     "flat dense no-caps size=sm"
@@ -2362,7 +2438,9 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
 
                                 with ui.dialog() as rm_dlg, ui.card().classes("studio-card w-full max-w-md gap-3"):
                                     ui.label("Apagar áudio de referência?").classes("text-base font-bold")
-                                    ui.label(f"{ref['name']} ({format_bytes(size_bytes)})").classes("text-xs font-mono studio-muted")
+                                    ui.label(f"{ref['name']} ({format_bytes(size_bytes)})").classes(
+                                        "text-xs font-mono studio-muted"
+                                    )
 
                                     async def delete_ref(p=ref["path"], dlg=rm_dlg):
                                         freed = await action(service.delete_asset, p)
@@ -2371,7 +2449,10 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                                             selected_recent.discard(p)
                                             recent_refs.refresh()
                                             cards.refresh()
-                                            ui.notify(f"Referência apagada ({format_bytes(freed)} liberados).", type="positive")
+                                            ui.notify(
+                                                f"Referência apagada ({format_bytes(freed)} liberados).",
+                                                type="positive",
+                                            )
 
                                     with ui.row().classes("w-full justify-end gap-2"):
                                         ui.button("Cancelar", on_click=rm_dlg.close).props("flat no-caps")
@@ -2398,7 +2479,11 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                 with ui.column().classes("gap-1"):
                     ui.label(t("Tudo o que você criou.")).classes("studio-title")
                     count_label = ui.label("").classes("studio-muted text-sm")
-                search = ui.input(placeholder="Buscar texto ou modelo…").props("outlined dense clearable").style("width:280px")
+                search = (
+                    ui.input(placeholder="Buscar texto ou modelo…")
+                    .props("outlined dense clearable")
+                    .style("width:280px")
+                )
 
             @ui.refreshable
             def render_history():
@@ -2408,15 +2493,15 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                 filtered = [
                     e
                     for e in all_entries
-                    if not q
-                    or q in (e.get("text") or "").lower()
-                    or q in (e.get("model_name") or "").lower()
+                    if not q or q in (e.get("text") or "").lower() or q in (e.get("model_name") or "").lower()
                 ]
                 if not filtered:
                     with ui.card().classes("studio-card w-full items-center text-center py-10 gap-3"):
                         ui.icon("graphic_eq", size="42px", color="primary")
                         ui.label(t("Seu primeiro áudio vai aparecer aqui."))
-                        ui.button(t("Criar áudio"), on_click=lambda: ui.navigate.to("/create")).props("unelevated no-caps")
+                        ui.button(t("Criar áudio"), on_click=lambda: ui.navigate.to("/create")).props(
+                            "unelevated no-caps"
+                        )
                     return
                 with ui.element("div").classes("w-full grid grid-cols-1 md:grid-cols-2 gap-4"):
                     for entry in filtered:
@@ -2457,7 +2542,9 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                                             if freed is not None:
                                                 dlg.close()
                                                 render_history.refresh()
-                                                ui.notify(f"Áudio apagado ({format_bytes(freed)} liberados).", type="positive")
+                                                ui.notify(
+                                                    f"Áudio apagado ({format_bytes(freed)} liberados).", type="positive"
+                                                )
 
                                         with ui.row().classes("w-full justify-end gap-2"):
                                             ui.button("Cancelar", on_click=del_dlg.close).props("flat no-caps")
@@ -2491,29 +2578,35 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                         .props("outlined dense clearable")
                         .style("flex:1 1 260px;width:auto")
                     )
-                    category_filter = ui.select(
-                        {
-                            cat: t(cat)
-                            for cat in (
-                                "Todos",
-                                "Áudio gerado",
-                                "Referência salva",
-                                "Upload de áudio",
-                                "Áudio editado",
-                                "Legenda ou texto",
-                            )
-                        },
-                        value="Todos",
-                        label=t("Categoria"),
-                    ).props("outlined dense").style("width:210px")
-                with ui.expansion(t("Organizar em pasta externa (copiar / mover)"), icon="drive_file_move").classes("w-full"):
+                    category_filter = (
+                        ui.select(
+                            {
+                                cat: t(cat)
+                                for cat in (
+                                    "Todos",
+                                    "Áudio gerado",
+                                    "Referência salva",
+                                    "Upload de áudio",
+                                    "Áudio editado",
+                                    "Legenda ou texto",
+                                )
+                            },
+                            value="Todos",
+                            label=t("Categoria"),
+                        )
+                        .props("outlined dense")
+                        .style("width:210px")
+                    )
+                with ui.expansion(t("Organizar em pasta externa (copiar / mover)"), icon="drive_file_move").classes(
+                    "w-full"
+                ):
                     with ui.column().classes("p-3 gap-2 w-full"):
                         destination = ui.input(
                             t("Pasta de destino"), placeholder="C:\\Users\\Você\\Music\\F5 Studio"
                         ).props("outlined dense")
-                        ui.label(
-                            t("Copiar mantém o arquivo original; mover atualiza os vínculos do Studio.")
-                        ).classes("text-xs studio-muted")
+                        ui.label(t("Copiar mantém o arquivo original; mover atualiza os vínculos do Studio.")).classes(
+                            "text-xs studio-muted"
+                        )
 
             state["assets"] = None
 
@@ -2547,11 +2640,12 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
 
                 # Summary & Bulk Actions Toolbar
                 with ui.row().classes("w-full items-center justify-between flex-wrap gap-2"):
-                    ui.label(
-                        f"{len(files)} arquivo(s) · {format_bytes(total_size)} no total"
-                    ).classes("font-semibold text-sm")
+                    ui.label(f"{len(files)} arquivo(s) · {format_bytes(total_size)} no total").classes(
+                        "font-semibold text-sm"
+                    )
                     if files:
                         with ui.row().classes("items-center gap-2 flex-wrap"):
+
                             def toggle_visible():
                                 vis_paths = {item["path"] for item in visible}
                                 if vis_paths and vis_paths.issubset(state["selected"]):
@@ -2619,6 +2713,7 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                         with ui.card().classes("studio-card gap-2.5"):
                             with ui.row().classes("w-full items-center justify-between gap-2"):
                                 with ui.row().classes("items-center gap-2 min-w-0 flex-1"):
+
                                     def on_sel(e, p=item["path"]):
                                         if e.value:
                                             state["selected"].add(p)
@@ -2626,7 +2721,9 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                                             state["selected"].discard(p)
                                         inventory.refresh()
 
-                                    ui.checkbox(value=item["path"] in state["selected"], on_change=on_sel).props("dense")
+                                    ui.checkbox(value=item["path"] in state["selected"], on_change=on_sel).props(
+                                        "dense"
+                                    )
                                     ui.badge(item["category"]).props("outline color=teal-4")
                                     ui.label(item["name"]).classes("font-semibold text-sm truncate")
                                 ui.label(format_bytes(item["size"])).classes("text-xs font-mono studio-muted")
@@ -2652,10 +2749,17 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                                     ).props("flat dense no-caps size=sm")
 
                                     if is_audio:
-                                        with ui.dialog() as v_dlg, ui.card().classes("studio-card w-full max-w-md gap-3"):
+                                        with (
+                                            ui.dialog() as v_dlg,
+                                            ui.card().classes("studio-card w-full max-w-md gap-3"),
+                                        ):
                                             ui.label("Salvar como voz de referência").classes("text-base font-bold")
-                                            v_name = ui.input("Nome da voz", value=Path(item["name"]).stem).props("outlined")
-                                            v_txt = ui.textarea("Texto falado no áudio (opcional)").props("outlined rows=2")
+                                            v_name = ui.input("Nome da voz", value=Path(item["name"]).stem).props(
+                                                "outlined"
+                                            )
+                                            v_txt = ui.textarea("Texto falado no áudio (opcional)").props(
+                                                "outlined rows=2"
+                                            )
 
                                             async def save_as_voice(p=item["path"], n=v_name, tx=v_txt, dlg=v_dlg):
                                                 saved = await action(service.save_voice, n.value, p, tx.value)
@@ -2666,16 +2770,19 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
 
                                             with ui.row().classes("w-full justify-end gap-2"):
                                                 ui.button("Cancelar", on_click=v_dlg.close).props("flat no-caps")
-                                                ui.button("Salvar voz", icon="record_voice_over", on_click=save_as_voice).props(
-                                                    "unelevated no-caps"
-                                                )
+                                                ui.button(
+                                                    "Salvar voz", icon="record_voice_over", on_click=save_as_voice
+                                                ).props("unelevated no-caps")
 
                                         ui.button("Usar como voz", icon="record_voice_over", on_click=v_dlg.open).props(
                                             "flat dense no-caps size=sm"
                                         )
 
                                         # Lazy on-demand trim dialog (zero upfront waveform overhead!)
-                                        with ui.dialog() as trim_dlg, ui.card().classes("studio-card w-full max-w-lg gap-3"):
+                                        with (
+                                            ui.dialog() as trim_dlg,
+                                            ui.card().classes("studio-card w-full max-w-lg gap-3"),
+                                        ):
                                             ui.label(f"Cortar: {item['name']}").classes("text-base font-bold")
                                             trim_box = ui.column().classes("w-full gap-2")
 
@@ -2689,11 +2796,17 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                                                     ui.label(
                                                         f"Duração: {format_time(dur)} · {wf['sample_rate']} Hz"
                                                     ).classes("text-xs font-mono studio-muted")
-                                                    s_val = ui.number("Início (s)", value=0.0, min=0.0, max=dur, step=0.1).props("outlined dense")
-                                                    e_val = ui.number("Fim (s)", value=round(dur, 2), min=0.1, max=dur, step=0.1).props("outlined dense")
+                                                    s_val = ui.number(
+                                                        "Início (s)", value=0.0, min=0.0, max=dur, step=0.1
+                                                    ).props("outlined dense")
+                                                    e_val = ui.number(
+                                                        "Fim (s)", value=round(dur, 2), min=0.1, max=dur, step=0.1
+                                                    ).props("outlined dense")
 
                                                     async def do_trim():
-                                                        created = await action(service.trim_audio, p, s_val.value, e_val.value)
+                                                        created = await action(
+                                                            service.trim_audio, p, s_val.value, e_val.value
+                                                        )
                                                         if created:
                                                             dlg.close()
                                                             reload_assets()
@@ -2701,9 +2814,9 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
 
                                                     with ui.row().classes("w-full justify-end gap-2 pt-2"):
                                                         ui.button("Cancelar", on_click=dlg.close).props("flat no-caps")
-                                                        ui.button("Criar recorte WAV", icon="content_cut", on_click=do_trim).props(
-                                                            "unelevated no-caps"
-                                                        )
+                                                        ui.button(
+                                                            "Criar recorte WAV", icon="content_cut", on_click=do_trim
+                                                        ).props("unelevated no-caps")
                                                 dlg.open()
 
                                         ui.button("Cortar", icon="content_cut", on_click=open_trim).props(
@@ -2729,10 +2842,12 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                                             )
 
                                     ui.button(
-                                        icon="content_copy", on_click=lambda src=item["path"], nm=item["name"]: do_org(src, nm, False)
+                                        icon="content_copy",
+                                        on_click=lambda src=item["path"], nm=item["name"]: do_org(src, nm, False),
                                     ).props("flat round dense size=sm").tooltip("Copiar para pasta de destino")
                                     ui.button(
-                                        icon="drive_file_move", on_click=lambda src=item["path"], nm=item["name"]: do_org(src, nm, True)
+                                        icon="drive_file_move",
+                                        on_click=lambda src=item["path"], nm=item["name"]: do_org(src, nm, True),
                                     ).props("flat round dense size=sm").tooltip("Mover para pasta de destino")
 
                                 with ui.dialog() as confirm, ui.card().classes("studio-card w-full max-w-md gap-3"):
@@ -2750,7 +2865,9 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                                             dlg.close()
                                             state["selected"].discard(src)
                                             reload_assets()
-                                            ui.notify(f"Arquivo apagado ({format_bytes(freed)} liberados).", type="positive")
+                                            ui.notify(
+                                                f"Arquivo apagado ({format_bytes(freed)} liberados).", type="positive"
+                                            )
 
                                     with ui.row().classes("w-full justify-end gap-2"):
                                         ui.button("Cancelar", on_click=confirm.close).props("flat no-caps")
@@ -2763,6 +2880,7 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                                 )
 
                 if len(files) > state["limit"]:
+
                     def load_more():
                         state["limit"] += 24
                         inventory.refresh()
@@ -2803,14 +2921,16 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                             )
                         ).classes("studio-muted text-sm")
                     with ui.row().classes("gap-2 flex-wrap"):
-                        ui.button(t("Ir para Criar áudio"), icon="graphic_eq", on_click=lambda: ui.navigate.to("/create")).props(
-                            "unelevated no-caps color=teal-5"
-                        )
-                        ui.button(t("Treinar voz"), icon="model_training", on_click=lambda: ui.navigate.to("/training")).props(
-                            "outline no-caps color=teal-2"
-                        )
+                        ui.button(
+                            t("Ir para Criar áudio"), icon="graphic_eq", on_click=lambda: ui.navigate.to("/create")
+                        ).props("unelevated no-caps color=teal-5")
+                        ui.button(
+                            t("Treinar voz"), icon="model_training", on_click=lambda: ui.navigate.to("/training")
+                        ).props("outline no-caps color=teal-2")
                 with ui.row().classes("w-full gap-2 flex-wrap"):
-                    ui.label(f"{len(inv_initial)} modelo(s) · {format_bytes(total_initial)} no disco").classes("v2-chip")
+                    ui.label(f"{len(inv_initial)} modelo(s) · {format_bytes(total_initial)} no disco").classes(
+                        "v2-chip"
+                    )
                     ui.label("F5-TTS · CUDA Graph").classes("v2-chip")
                     if cb_ready:
                         ui.label("Chatterbox V3 · CUDA Graph").classes("v2-chip")
@@ -2825,24 +2945,30 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                         ui.icon("add_box", size="20px")
                     with ui.column().classes("gap-0"):
                         ui.label(t("Cadastrar novo modelo")).classes("font-bold text-base")
-                        ui.label(
-                            t("Envie o checkpoint (.safetensors / .pt / .ckpt) ou cole o caminho local.")
-                        ).classes("studio-muted text-xs")
+                        ui.label(t("Envie o checkpoint (.safetensors / .pt / .ckpt) ou cole o caminho local.")).classes(
+                            "studio-muted text-xs"
+                        )
 
                 with ui.row().classes("w-full gap-3 flex-wrap"):
-                    m_name = ui.input(
-                        t("Nome do modelo"), placeholder=t("Ex.: Meu modelo em português")
-                    ).props("outlined dense").classes("flex-1")
-                    m_arch = ui.select(
-                        {
-                            "F5TTS_v1_Base": t("F5-TTS v1 Base"),
-                            "F5TTS_Base": t("F5-TTS Base (anterior)"),
-                            "F5TTS_Base_bigvgan": "F5-TTS Base · BigVGAN",
-                            "E2TTS_Base": t("E2-TTS Base"),
-                        },
-                        value="F5TTS_v1_Base",
-                        label=t("Arquitetura usada no treinamento"),
-                    ).props("outlined dense").style("width:230px")
+                    m_name = (
+                        ui.input(t("Nome do modelo"), placeholder=t("Ex.: Meu modelo em português"))
+                        .props("outlined dense")
+                        .classes("flex-1")
+                    )
+                    m_arch = (
+                        ui.select(
+                            {
+                                "F5TTS_v1_Base": t("F5-TTS v1 Base"),
+                                "F5TTS_Base": t("F5-TTS Base (anterior)"),
+                                "F5TTS_Base_bigvgan": "F5-TTS Base · BigVGAN",
+                                "E2TTS_Base": t("E2-TTS Base"),
+                            },
+                            value="F5TTS_v1_Base",
+                            label=t("Arquitetura usada no treinamento"),
+                        )
+                        .props("outlined dense")
+                        .style("width:230px")
+                    )
 
                 with ui.element("div").classes("w-full grid grid-cols-1 md:grid-cols-2 gap-3"):
                     m_ckpt = ui.input(
@@ -2904,7 +3030,9 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                         ui.label("Gera uma cópia leve (~4× menor) para rodar sem GPU.").classes("studio-muted text-xs")
 
                 int8_source = ui.select(service.model_choices(), label=t("Modelo de origem")).props("outlined dense")
-                int8_name = ui.input(t("Nome da cópia INT8"), placeholder="Ex.: Português 2 INT8").props("outlined dense")
+                int8_name = ui.input(t("Nome da cópia INT8"), placeholder="Ex.: Português 2 INT8").props(
+                    "outlined dense"
+                )
                 int8_result = ui.label("").classes("text-xs font-mono text-teal-400")
 
                 async def quantize():
@@ -2926,16 +3054,20 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                         int8_btn.enable()
 
                 ui.space()
-                int8_btn = ui.button(t("Criar cópia INT8"), icon="compress", on_click=quantize).props(
-                    "outline no-caps"
-                ).classes("w-full")
+                int8_btn = (
+                    ui.button(t("Criar cópia INT8"), icon="compress", on_click=quantize)
+                    .props("outline no-caps")
+                    .classes("w-full")
+                )
 
         # Inventory Header + Search
         with ui.row().classes("w-full items-end justify-between flex-wrap gap-3 pt-2"):
             with ui.column().classes("gap-0"):
                 ui.label(t("Inventário de modelos")).classes("text-base font-bold")
                 inv_summary = ui.label("").classes("text-xs font-mono studio-muted")
-            model_search = ui.input(placeholder=t("Filtrar modelos…")).props("outlined dense clearable").style("width:260px")
+            model_search = (
+                ui.input(placeholder=t("Filtrar modelos…")).props("outlined dense clearable").style("width:260px")
+            )
 
         @ui.refreshable
         def render_inventory():
@@ -2980,7 +3112,9 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                             if item.get("orphan"):
                                 ui.badge("Não cadastrado", color="amber-9", text_color="amber-2").props("outline")
                             if not item["exists"]:
-                                ui.badge(t("Arquivo não encontrado"), color="red-9", text_color="red-2").props("outline")
+                                ui.badge(t("Arquivo não encontrado"), color="red-9", text_color="red-2").props(
+                                    "outline"
+                                )
                             if item["in_use"]:
                                 ui.badge("Em uso por projeto", color="amber-9", text_color="amber-2").props("outline")
 
@@ -3000,7 +3134,7 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                             ui.label(msg).classes("text-xs text-amber-400")
 
                         with ui.dialog() as confirm, ui.card().classes("studio-card w-full max-w-lg gap-3"):
-                            ui.label(f"Remover \"{item['name']}\"?").classes("text-lg font-bold")
+                            ui.label(f'Remover "{item["name"]}"?').classes("text-lg font-bold")
                             ui.label(
                                 t(
                                     "O cadastro será removido. A exclusão dos arquivos gerenciados pelo Studio é opcional e libera espaço no disco."
@@ -3108,19 +3242,31 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                                 label=t("Onde gerar o áudio"),
                             ).props("outlined")
                             steps = ui.select(
-                                {16: t("Rápido · 16 etapas"), 32: t("Equilibrado · 32 etapas"), 48: t("Mais etapas · 48")},
+                                {
+                                    16: t("Rápido · 16 etapas"),
+                                    32: t("Equilibrado · 32 etapas"),
+                                    48: t("Mais etapas · 48"),
+                                },
                                 value=settings["steps"],
                                 label=t("Etapas de geração"),
                             ).props("outlined")
                             with ui.row().classes("w-full gap-3"):
-                                speed = ui.number(
-                                    t("Velocidade (1 = padrão)"), value=settings["speed"], min=0.3, max=2, step=0.1
-                                ).props("outlined").classes("flex-1")
-                                precision = ui.select(
-                                    {"fp16": "FP16", "fp32": "FP32"},
-                                    value=settings.get("precision", "fp16"),
-                                    label=t("Precisão na GPU"),
-                                ).props("outlined").classes("flex-1")
+                                speed = (
+                                    ui.number(
+                                        t("Velocidade (1 = padrão)"), value=settings["speed"], min=0.3, max=2, step=0.1
+                                    )
+                                    .props("outlined")
+                                    .classes("flex-1")
+                                )
+                                precision = (
+                                    ui.select(
+                                        {"fp16": "FP16", "fp32": "FP32"},
+                                        value=settings.get("precision", "fp16"),
+                                        label=t("Precisão na GPU"),
+                                    )
+                                    .props("outlined")
+                                    .classes("flex-1")
+                                )
 
                             async def save():
                                 try:
@@ -3164,7 +3310,9 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                                     )
                                 ).classes("font-mono text-sm")
                                 ui.label(
-                                    t("F5-TTS, Chatterbox V3 e Qwen3-TTS estão configurados com aceleração CUDA Graph local.")
+                                    t(
+                                        "F5-TTS, Chatterbox V3 e Qwen3-TTS estão configurados com aceleração CUDA Graph local."
+                                    )
                                 ).classes("studio-muted text-xs")
 
                             with ui.card().classes("studio-card w-full gap-3"):
@@ -3198,14 +3346,17 @@ def register_v2_custom_pages(service, shell, action, audio_upload):
                             pronunciation = ui.textarea(
                                 t("Palavra = como ler"),
                                 value="\n".join(
-                                    f"{key} = {value}" for key, value in service.read().get("pronunciations", {}).items()
+                                    f"{key} = {value}"
+                                    for key, value in service.read().get("pronunciations", {}).items()
                                 ),
                             ).props("outlined rows=5")
 
                             async def save_pronunciations():
                                 try:
                                     await run.io_bound(service.set_pronunciations, pronunciation.value)
-                                    ui.notify(t("Dicionário salvo. Gere novamente os trechos afetados."), type="positive")
+                                    ui.notify(
+                                        t("Dicionário salvo. Gere novamente os trechos afetados."), type="positive"
+                                    )
                                 except Exception as error:
                                     ui.notify(t(str(error)), type="negative")
 

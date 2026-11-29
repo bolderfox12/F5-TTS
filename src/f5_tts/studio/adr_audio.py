@@ -10,6 +10,7 @@ import soundfile as sf
 
 from f5_tts.studio.video_dubbing import _convert
 
+
 TAKE_LIMIT = 20_000_000
 TAKE_MAX_DURATION = 180
 MEDIA_INPUTS = {

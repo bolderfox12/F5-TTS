@@ -7,10 +7,10 @@ from uuid import uuid4
 from nicegui import ui
 
 from f5_tts.studio import chatterbox_backend as chatterbox
-from f5_tts.studio.montage_page import send_to_video_editor
 from f5_tts.studio.audio_timeline import AudioTimeline
 from f5_tts.studio.i18n import localized_options
 from f5_tts.studio.local_tools import KOTOBA_WHISPER_JA
+from f5_tts.studio.montage_page import send_to_video_editor
 from f5_tts.studio.music_preview import music_preview
 
 
@@ -275,7 +275,9 @@ def register_local_pages(service, shell, action, audio_upload):
             with ui.card().classes("studio-card w-full gap-3"):
                 ui.label(t("Traduzir um arquivo de legendas SRT")).classes("text-lg font-semibold")
                 ui.label(
-                    t("Envie um SRT existente. A tradução mantém os tempos e a numeração das legendas e usa o modelo local NLLB-200.")
+                    t(
+                        "Envie um SRT existente. A tradução mantém os tempos e a numeração das legendas e usa o modelo local NLLB-200."
+                    )
                 ).classes("studio-muted")
                 subtitle_status = ui.label(t("Envie um arquivo .srt para começar."))
 
@@ -330,9 +332,9 @@ def register_local_pages(service, shell, action, audio_upload):
                         subtitle_button.enable()
 
                 with ui.row().classes("items-center gap-2"):
-                    subtitle_button = ui.button(
-                        t("Traduzir SRT"), icon="translate", on_click=translate_srt
-                    ).props("no-caps")
+                    subtitle_button = ui.button(t("Traduzir SRT"), icon="translate", on_click=translate_srt).props(
+                        "no-caps"
+                    )
                     download_srt = ui.button(
                         t("Baixar SRT traduzido"),
                         icon="download",

@@ -37,7 +37,9 @@ def register_audio_cleanup_page(service, shell, studio_action):
                 ui.label(t("LIMPEZA DE ÁUDIO")).classes("text-xs tracking-widest opacity-75")
                 ui.label(t("Separe a voz e escolha a música de fundo.")).classes("studio-title")
                 ui.label(
-                    t("O Demucs separa a voz dos demais sons. Depois, você pode ouvir a voz isolada e mixar uma música.")
+                    t(
+                        "O Demucs separa a voz dos demais sons. Depois, você pode ouvir a voz isolada e mixar uma música."
+                    )
                 ).classes("opacity-85")
 
             with ui.row().classes("w-full gap-6 items-start flex-wrap md:flex-nowrap"):
@@ -65,9 +67,16 @@ def register_audio_cleanup_page(service, shell, studio_action):
                         source_video.set_source(str(path))
                         result_video.set_source("")
 
-                    video_upload = ui.upload(
-                        label=t("Enviar vídeo"), auto_upload=True, max_file_size=VIDEO_LIMIT, on_upload=receive_video
-                    ).props(f'accept="{",".join(VIDEO_EXTENSIONS)}"').classes("w-full")
+                    video_upload = (
+                        ui.upload(
+                            label=t("Enviar vídeo"),
+                            auto_upload=True,
+                            max_file_size=VIDEO_LIMIT,
+                            on_upload=receive_video,
+                        )
+                        .props(f'accept="{",".join(VIDEO_EXTENSIONS)}"')
+                        .classes("w-full")
+                    )
 
                     music_status = ui.label(t("Música opcional: sem música, o vídeo ficará apenas com a voz.")).classes(
                         "studio-muted text-sm"
@@ -85,12 +94,16 @@ def register_audio_cleanup_page(service, shell, studio_action):
                         music_status.set_text(path.name)
                         update_bed_preview()
 
-                    music_upload = ui.upload(
-                        label=t("Enviar música de fundo (opcional)"),
-                        auto_upload=True,
-                        max_file_size=AUDIO_LIMIT,
-                        on_upload=receive_music,
-                    ).props(f'accept="{",".join(sorted(AUDIO_EXTENSIONS))}"').classes("w-full")
+                    music_upload = (
+                        ui.upload(
+                            label=t("Enviar música de fundo (opcional)"),
+                            auto_upload=True,
+                            max_file_size=AUDIO_LIMIT,
+                            on_upload=receive_music,
+                        )
+                        .props(f'accept="{",".join(sorted(AUDIO_EXTENSIONS))}"')
+                        .classes("w-full")
+                    )
 
                     ui.label(t("2. Mixagem e formato")).classes("text-lg font-semibold pt-3")
                     noise_reduction = ui.slider(min=0, max=30, value=12, step=1).props("label-always")
@@ -102,9 +115,7 @@ def register_audio_cleanup_page(service, shell, studio_action):
                     ui.label(t("Volume da voz (0 a 100%)")).classes("text-sm")
                     music_volume = ui.slider(min=0, max=1, value=0.18, step=0.01).props("label-always")
                     ui.label(t("Volume da música (0 a 100%)")).classes("text-sm")
-                    auto_duck = ui.checkbox(
-                        t("Abaixar automaticamente a música quando a voz falar"), value=True
-                    )
+                    auto_duck = ui.checkbox(t("Abaixar automaticamente a música quando a voz falar"), value=True)
                     keep_original_background = ui.checkbox(
                         t("Usar o fundo original sem voz se nenhuma música for enviada"), value=False
                     )
@@ -113,7 +124,9 @@ def register_audio_cleanup_page(service, shell, studio_action):
                         value="1920x1080",
                     ).props("inline")
                     ui.label(
-                        t("O vídeo inteiro será ajustado ao formato escolhido, sem cortar a imagem; sobras recebem barras pretas.")
+                        t(
+                            "O vídeo inteiro será ajustado ao formato escolhido, sem cortar a imagem; sobras recebem barras pretas."
+                        )
                     ).classes("studio-muted text-xs")
 
                     status = ui.label("").classes("studio-muted text-sm")
@@ -133,7 +146,7 @@ def register_audio_cleanup_page(service, shell, studio_action):
                             stems = await run.io_bound(dubbing_stems, service, ffmpeg, state["video"])
                             state["voice_raw"], state["background"] = stems
                             state["duration"] = await run.io_bound(video_duration, state["video"])
-                            seek_preview.props(f'max={state["duration"]:.3f}')
+                            seek_preview.props(f"max={state['duration']:.3f}")
                             seek_preview.set_value(0)
                             state["voice"] = await run.io_bound(
                                 process_vocal_track, service, ffmpeg, state["voice_raw"], noise_reduction.value
@@ -173,9 +186,7 @@ def register_audio_cleanup_page(service, shell, studio_action):
                         if not state["video"]:
                             ui.notify(t("Envie um vídeo primeiro."), type="warning")
                             return
-                        background = state["music"] or (
-                            state["background"] if keep_original_background.value else None
-                        )
+                        background = state["music"] or (state["background"] if keep_original_background.value else None)
                         status.set_text(t("Separando, tratando e renderizando o vídeo…"))
                         progress.set_visibility(True)
                         try:
@@ -202,13 +213,17 @@ def register_audio_cleanup_page(service, shell, studio_action):
 
                     with ui.row().classes("w-full gap-2"):
                         ui.button(t("Separar e ouvir voz"), icon="graphic_eq", on_click=separate_voice).props("outline")
-                        ui.button(t("Atualizar tratamento da voz"), icon="tune", on_click=reprocess_voice).props("outline")
+                        ui.button(t("Atualizar tratamento da voz"), icon="tune", on_click=reprocess_voice).props(
+                            "outline"
+                        )
                         ui.button(t("Exportar vídeo"), icon="movie", on_click=export_video)
 
                 with ui.card().classes("studio-card w-full md:w-1/2 gap-4"):
                     ui.label(t("Prévia sincronizada da mixagem")).classes("text-lg font-semibold")
                     ui.label(
-                        t("Depois de separar a voz, toque o vídeo e ajuste os volumes enquanto assiste. A prévia é atualizada durante a reprodução.")
+                        t(
+                            "Depois de separar a voz, toque o vídeo e ajuste os volumes enquanto assiste. A prévia é atualizada durante a reprodução."
+                        )
                     ).classes("studio-muted text-sm")
                     source_video = ui.video("", muted=True, controls=False).classes(
                         "w-full aspect-video bg-slate-950 rounded-lg"
@@ -230,9 +245,7 @@ def register_audio_cleanup_page(service, shell, studio_action):
                     seek_preview = ui.slider(min=0, max=1, value=0, step=0.1).props("label-always")
 
                     def selected_bed_path():
-                        return state["music"] or (
-                            state["background"] if keep_original_background.value else None
-                        )
+                        return state["music"] or (state["background"] if keep_original_background.value else None)
 
                     def seek_tracks(event):
                         position = max(0.0, float(event.value or 0))
@@ -251,12 +264,8 @@ def register_audio_cleanup_page(service, shell, studio_action):
                             f"if (media) media.volume = {volume:.3f}; }})()"
                         )
 
-                    voice_volume.on_value_change(
-                        lambda event: set_element_volume(voice_player, event.value, "audio")
-                    )
-                    music_volume.on_value_change(
-                        lambda event: set_element_volume(music_player, event.value, "audio")
-                    )
+                    voice_volume.on_value_change(lambda event: set_element_volume(voice_player, event.value, "audio"))
+                    music_volume.on_value_change(lambda event: set_element_volume(music_player, event.value, "audio"))
 
                     def update_bed_preview():
                         selected = selected_bed_path()

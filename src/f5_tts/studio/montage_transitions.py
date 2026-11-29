@@ -2,6 +2,7 @@
 
 import math
 
+
 VIDEO_TRANSITIONS = {
     "none": "Sem transição",
     "dissolve": "Dissolução",

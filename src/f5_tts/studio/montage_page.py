@@ -12,8 +12,8 @@ from f5_tts.studio.montage import (
     EQ_BANDS,
     EQ_LIMIT,
     PITCH_LIMIT,
-    MontageStore,
     TRACKS,
+    MontageStore,
     asset_kind,
     audio_tracks,
     duplicate_clip,
@@ -21,8 +21,8 @@ from f5_tts.studio.montage import (
     linked_clips,
     new_audio_track,
     render_montage,
-    sequence_duration,
     separate_video_audio,
+    sequence_duration,
     split_at,
     validate_clip,
     video_tracks,
@@ -33,6 +33,7 @@ from f5_tts.studio.montage_timeline import MontageTimeline
 from f5_tts.studio.montage_transitions import AUDIO_CURVES, VIDEO_TRANSITIONS, overlap_start
 from f5_tts.studio.video_dubbing import VIDEO_EXTENSIONS, VIDEO_LIMIT
 from f5_tts.studio.video_editor import MUSIC_EXTENSIONS
+
 
 EDITOR_PATH = "/video-editor"
 
@@ -945,7 +946,9 @@ def register_montage_page(service, shell, action):
                     )
                     category.on_value_change(library_options)
                     ui.button(t("Adicionar no cursor"), icon="add", on_click=add_selected)
-                    ui.button(t("Adicionar música como fundo · 20%"), icon="music_note", on_click=add_background_music).props("outline")
+                    ui.button(
+                        t("Adicionar música como fundo · 20%"), icon="music_note", on_click=add_background_music
+                    ).props("outline")
                     ui.button(t("Prévia do arquivo"), icon="play_circle", on_click=inspect_asset).props("flat")
                     ui.button(t("Adicionar legenda"), icon="subtitles", on_click=add_caption).props("outline")
                     ui.button(t("Adicionar texto"), icon="title", on_click=add_title).props("outline")

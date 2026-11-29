@@ -10,7 +10,8 @@ from threading import Event
 from nicegui import app, run, ui
 
 from f5_tts.audio import local_audio_input
-from f5_tts.studio import chatterbox_backend as chatterbox, qwen3_tts_backend as qwen3_tts
+from f5_tts.studio import chatterbox_backend as chatterbox
+from f5_tts.studio import qwen3_tts_backend as qwen3_tts
 from f5_tts.studio.ai_console import creative_consoles
 from f5_tts.studio.audio_cleanup_page import register_audio_cleanup_page
 from f5_tts.studio.audio_timeline import AudioTimeline
@@ -21,9 +22,9 @@ from f5_tts.studio.i18n import INTERFACE_LANGUAGES
 from f5_tts.studio.local_pages import register_local_pages
 from f5_tts.studio.microphone import Microphone
 from f5_tts.studio.model_pages import register_model_pages
-from f5_tts.studio.music_preview import music_preview
-from f5_tts.studio.music_library import register_music_library_page
 from f5_tts.studio.montage_page import EDITOR_PATH, register_montage_page, send_to_video_editor
+from f5_tts.studio.music_library import register_music_library_page
+from f5_tts.studio.music_preview import music_preview
 from f5_tts.studio.reference_turns import reference_turn_editor
 from f5_tts.studio.script_review import local_review_models, preferred_review_model
 from f5_tts.studio.service import StudioService
@@ -220,7 +221,9 @@ def register_pages(service, *, shell_factory=None, custom_pages=None):
     if shell_factory is None and custom_pages is None:
         from f5_tts.studio.ui_v2 import make_shell_v2, register_v2_custom_pages
 
-        shell_factory = lambda svc: make_shell_v2(svc, classic_port=None)
+        def shell_factory(svc):
+            return make_shell_v2(svc, classic_port=None)
+
         custom_pages = register_v2_custom_pages
 
     if shell_factory is not None:
@@ -1041,6 +1044,7 @@ def register_pages(service, *, shell_factory=None, custom_pages=None):
                                     transcript = await action(service.transcribe_reference, generated["path"])
                                     if transcript is not None:
                                         verification.set_value(transcript)
+
                                         def normalize(value):
                                             return " ".join(value.casefold().split()).strip(" .,!?;:")
 
@@ -1102,7 +1106,9 @@ def register_pages(service, *, shell_factory=None, custom_pages=None):
                                 ui.button(
                                     t("Limpar log"), icon="delete_sweep", on_click=clear_generation_activity
                                 ).props("flat dense no-caps")
-                            with ui.scroll_area().classes("w-full h-52 rounded-lg p-3 font-mono text-xs") as activity_scroll:
+                            with ui.scroll_area().classes(
+                                "w-full h-52 rounded-lg p-3 font-mono text-xs"
+                            ) as activity_scroll:
                                 activity_scroll.style(
                                     "background: #020617; color: #ccfbf1; border: 1px solid #334155; "
                                     "scrollbar-gutter: stable;"

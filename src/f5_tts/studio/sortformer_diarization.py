@@ -74,7 +74,11 @@ def analyze(home, audio, token="", report=None, *, cancel_event=None):
         env["HF_TOKEN"] = token.strip()
     process = subprocess.Popen(
         [str(python), str(Path(__file__).with_name("sortformer_worker.py"))],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        env=env,
     )
     events = queue.Queue()
 

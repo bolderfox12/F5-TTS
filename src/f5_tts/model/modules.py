@@ -183,7 +183,12 @@ def _fast_grouped_conv1d(x: torch.Tensor, conv: nn.Conv1d) -> torch.Tensor:
     patches = x_pad.view(batch, groups, c_per_group, length + 2 * pad).unfold(3, kernel, 1)
     cols = patches.permute(1, 0, 3, 2, 4).reshape(groups, batch * length, c_per_group * kernel)
     weight = conv.weight.view(groups, c_per_group, c_per_group * kernel).transpose(1, 2)
-    out = torch.bmm(cols, weight).view(groups, batch, length, c_per_group).permute(1, 0, 3, 2).reshape(batch, channels, length)
+    out = (
+        torch.bmm(cols, weight)
+        .view(groups, batch, length, c_per_group)
+        .permute(1, 0, 3, 2)
+        .reshape(batch, channels, length)
+    )
     if conv.bias is not None:
         out = out + conv.bias.view(1, channels, 1)
     return out

@@ -16,13 +16,14 @@ from uuid import uuid4
 import numpy as np
 import soundfile as sf
 
-from f5_tts.studio import chatterbox_backend as chatterbox, qwen3_tts_backend as qwen3_tts
+from f5_tts.studio import chatterbox_backend as chatterbox
+from f5_tts.studio import qwen3_tts_backend as qwen3_tts
 from f5_tts.studio.demucs_backend import separate_track
 from f5_tts.studio.dubbing_transcript import anomalous_duration, repeated_text, spoken_weight, transcript_warnings
 from f5_tts.studio.local_tools import LANGUAGES, subtitles
 from f5_tts.studio.script_review import transcribe_gemini_dialogue, translate_gemini_dialogue
-from f5_tts.studio.video_probe import VIDEO_INPUT, video_duration
 from f5_tts.studio.transcription_gaps import merge_recovered, recovery_windows, turns_to_speech_windows
+from f5_tts.studio.video_probe import VIDEO_INPUT, video_duration
 from f5_tts.studio.vocal_profiles import estimate_profile, estimate_samples, keep_distinct_profiles
 
 
@@ -142,16 +143,38 @@ def _assemble_track(ffmpeg, segments, clips, directory, duration, *, treat_audio
         if speed > 1:
             chain.append(f"atempo={speed:.8f}")
         fade = min(0.008, window / 4)
-        chain.extend((f"afade=t=in:d={fade:.8f}", f"afade=t=out:st={max(0, window - fade):.8f}:d={fade:.8f}",
-                      f"adelay={round(start * 1000)}:all=1"))
+        chain.extend(
+            (
+                f"afade=t=in:d={fade:.8f}",
+                f"afade=t=out:st={max(0, window - fade):.8f}:d={fade:.8f}",
+                f"adelay={round(start * 1000)}:all=1",
+            )
+        )
         inputs.extend(("-i", clip))
         filters.append(f"[{index}:a]{','.join(chain)}[v{index}]")
         tracks.append(f"[v{index}]")
     filters.append(f"{''.join(tracks)}amix=inputs={len(tracks)}:normalize=0:dropout_transition=0,apad[mix]")
     graph = directory / "dialogue-mix.txt"
     graph.write_text(";\n".join(filters), encoding="utf-8")
-    _convert(ffmpeg, "-filter_complex_threads", 2, *inputs, "-filter_complex_script", graph, "-map", "[mix]",
-             "-t", duration, "-ac", 1, "-ar", DUB_SAMPLE_RATE, "-c:a", "pcm_s16le", track)
+    _convert(
+        ffmpeg,
+        "-filter_complex_threads",
+        2,
+        *inputs,
+        "-filter_complex_script",
+        graph,
+        "-map",
+        "[mix]",
+        "-t",
+        duration,
+        "-ac",
+        1,
+        "-ar",
+        DUB_SAMPLE_RATE,
+        "-c:a",
+        "pcm_s16le",
+        track,
+    )
     return track, aligned
 
 
@@ -464,9 +487,7 @@ def analyze_video(
             "separate_vocals": bool(separate_vocals),
             "use_sortformer": bool(use_sortformer),
         }
-        checkpoint_key = hashlib.sha256(
-            json.dumps(checkpoint_identity, sort_keys=True).encode("utf-8")
-        ).hexdigest()
+        checkpoint_key = hashlib.sha256(json.dumps(checkpoint_identity, sort_keys=True).encode("utf-8")).hexdigest()
         checkpoint_dir = service.home / "dubbing-analysis-checkpoints"
         transcription_checkpoint = checkpoint_dir / f"{checkpoint_key}.json"
         audio_checkpoint = checkpoint_dir / f"{checkpoint_key}-audio.wav"
@@ -496,6 +517,7 @@ def analyze_video(
             temporary_checkpoint = transcription_checkpoint.with_suffix(".tmp")
             temporary_checkpoint.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
             temporary_checkpoint.replace(transcription_checkpoint)
+
     directory = Path(tempfile.mkdtemp(prefix="dublagem-", dir=service.uploads))
     try:
         report(0.08, "Extraindo áudio do vídeo…")
@@ -510,8 +532,19 @@ def analyze_video(
                 diarization_source = audio
         elif separate_vocals:
             vocals, _ = dubbing_stems(service, ffmpeg, source, report=report, cancel_event=cancel_event)
-            _convert(ffmpeg, "-protocol_whitelist", "file", "-i", vocals, "-ac", 1, "-ar", 16000, audio,
-                     cancel_event=cancel_event)
+            _convert(
+                ffmpeg,
+                "-protocol_whitelist",
+                "file",
+                "-i",
+                vocals,
+                "-ac",
+                1,
+                "-ar",
+                16000,
+                audio,
+                cancel_event=cancel_event,
+            )
             diarization_source = directory / "original-for-diarization.wav"
             if use_sortformer:
                 # Demucs' vocal stem can be sparse or nearly empty in noisy scenes;
@@ -579,8 +612,9 @@ def analyze_video(
         if use_gemini:
             report(0.30, "Preparando o áudio para o Gemini…")
             compressed = directory / "gemini.mp3"
-            _convert(ffmpeg, "-i", analysis_audio, "-c:a", "libmp3lame", "-b:a", "48k", compressed,
-                     cancel_event=cancel_event)
+            _convert(
+                ffmpeg, "-i", analysis_audio, "-c:a", "libmp3lame", "-b:a", "48k", compressed, cancel_event=cancel_event
+            )
             if compressed.stat().st_size > GEMINI_AUDIO_LIMIT:
                 raise ValueError("O áudio excede o limite do Gemini nesta tela. Use um trecho menor ou o Whisper.")
             with wave.open(str(analysis_audio), "rb") as speech:
@@ -668,8 +702,7 @@ def analyze_video(
         if offset:
             segments = [{**row, "start": row["start"] + offset, "end": row["end"] + offset} for row in segments]
             diarization_turns = [
-                {**row, "start": row["start"] + offset, "end": row["end"] + offset}
-                for row in diarization_turns
+                {**row, "start": row["start"] + offset, "end": row["end"] + offset} for row in diarization_turns
             ]
         report(0.65, "Conferindo repetições e trechos silenciosos…")
         warnings = transcript_warnings(segments)
@@ -836,8 +869,12 @@ def analyze_subtitle_file(
                 sf.write(sample, samples, sample_rate, subtype="PCM_16")
                 references.append(sample)
                 if on_progress:
-                    on_progress(0.10 + 0.30 * index / len(cues), "Preparando referência {done} de {total}…",
-                                done=index, total=len(cues))
+                    on_progress(
+                        0.10 + 0.30 * index / len(cues),
+                        "Preparando referência {done} de {total}…",
+                        done=index,
+                        total=len(cues),
+                    )
 
         profiles = [estimate_profile(path) if path is not None else "unknown" for path in references]
         labels = None
@@ -848,9 +885,21 @@ def analyze_subtitle_file(
             _extract_original_audio(ffmpeg, source, diar_audio, cancel_event=cancel_event)
             if time_range is not None:
                 selected = work / "selected-for-diarization.wav"
-                _convert(ffmpeg, "-ss", f"{offset:.6f}", "-i", diar_audio,
-                         "-t", f"{selected_end - offset:.6f}", "-ac", 1, "-ar", 16000, selected,
-                         cancel_event=cancel_event)
+                _convert(
+                    ffmpeg,
+                    "-ss",
+                    f"{offset:.6f}",
+                    "-i",
+                    diar_audio,
+                    "-t",
+                    f"{selected_end - offset:.6f}",
+                    "-ac",
+                    1,
+                    "-ar",
+                    16000,
+                    selected,
+                    cancel_event=cancel_event,
+                )
                 diar_audio = selected
             from f5_tts.studio.sortformer_diarization import analyze as analyze_sortformer
 
@@ -896,18 +945,18 @@ def analyze_subtitle_file(
 
         report(0.90, "Montando as falas com os tempos da legenda…")
         result = []
-        for cue, speaker, reference, profile, overlap in zip(
-            cues, labels, references, profiles, overlaps, strict=True
-        ):
-            result.append({
-                **cue,
-                "speaker": speaker,
-                "overlap": overlap,
-                "reference": reference,
-                "reference_duration": min(cue["end"] - cue["start"], 12.0),
-                "reference_transcript": cue["text"],
-                "vocal_profile": profile,
-            })
+        for cue, speaker, reference, profile, overlap in zip(cues, labels, references, profiles, overlaps, strict=True):
+            result.append(
+                {
+                    **cue,
+                    "speaker": speaker,
+                    "overlap": overlap,
+                    "reference": reference,
+                    "reference_duration": min(cue["end"] - cue["start"], 12.0),
+                    "reference_transcript": cue["text"],
+                    "vocal_profile": profile,
+                }
+            )
         report(0.98, "Legenda pronta para tradução e dublagem.")
         return result
     except Exception:
@@ -920,11 +969,20 @@ def analyze_subtitle_file(
 
 
 def reanalyze_speakers_sortformer(
-    service, source, segments, source_language, model_id, *, speaker_count=None, hf_token="",
-    separate_vocals=False, time_range=None, on_progress=None, cancel_event=None,
+    service,
+    source,
+    segments,
+    source_language,
+    model_id,
+    *,
+    speaker_count=None,
+    hf_token="",
+    separate_vocals=False,
+    time_range=None,
+    on_progress=None,
+    cancel_event=None,
 ):
     """Update speaker labels from diarization only; never transcribes or edits dialogue text."""
-    from f5_tts.studio.chatterbox_backend import SynthesisCancelled
 
     source = service.managed_upload(source)
     ffmpeg = shutil.which("ffmpeg")
@@ -939,14 +997,29 @@ def reanalyze_speakers_sortformer(
         offset = float(time_range[0]) if time_range else 0.0
         if time_range:
             selected = directory / "selected.wav"
-            _convert(ffmpeg, "-ss", f"{offset:.6f}", "-i", audio, "-t", f"{float(time_range[1]) - offset:.6f}",
-                     "-ac", 1, "-ar", 16000, selected, cancel_event=cancel_event)
+            _convert(
+                ffmpeg,
+                "-ss",
+                f"{offset:.6f}",
+                "-i",
+                audio,
+                "-t",
+                f"{float(time_range[1]) - offset:.6f}",
+                "-ac",
+                1,
+                "-ar",
+                16000,
+                selected,
+                cancel_event=cancel_event,
+            )
             audio = selected
         from f5_tts.studio.sortformer_diarization import analyze as analyze_sortformer
 
         turns = _normalize_diarization_turns(
             analyze_sortformer(
-                service.home, audio, hf_token,
+                service.home,
+                audio,
+                hf_token,
                 report=lambda value, message: on_progress(0.1 + 0.9 * value, message) if on_progress else None,
                 cancel_event=cancel_event,
             )
@@ -957,14 +1030,27 @@ def reanalyze_speakers_sortformer(
         updates = []
         for index, row in enumerate(segments):
             if row.get("start") is None or row.get("end") is None:
-                updates.append({"index": index, "speaker": row.get("speaker"), "overlap": row.get("overlap", False), "manual": True})
+                updates.append(
+                    {
+                        "index": index,
+                        "speaker": row.get("speaker"),
+                        "overlap": row.get("overlap", False),
+                        "manual": True,
+                    }
+                )
                 continue
             probe = [{"start": row["start"], "end": row["end"]}]
             assign_speakers_from_turns(probe, turns)
             winner = probe[0].get("speaker", row.get("speaker"))
             manual = bool(row.get("speaker_manual"))
-            updates.append({"index": index, "speaker": row.get("speaker") if manual else winner,
-                            "overlap": bool(probe[0].get("overlap", False)), "manual": manual})
+            updates.append(
+                {
+                    "index": index,
+                    "speaker": row.get("speaker") if manual else winner,
+                    "overlap": bool(probe[0].get("overlap", False)),
+                    "manual": manual,
+                }
+            )
         return updates
     finally:
         shutil.rmtree(directory, ignore_errors=True)
@@ -1144,16 +1230,6 @@ def dub_video(service, source, segments, dialogue, target_language, model_id, *,
                     model_id=model_id,
                     x_vector_only=True,
                     offline=bool(data.get("offline")),
-                    on_status=(
-                        (lambda percent, message: on_progress(percent / 100, message))
-                        if on_progress
-                        else None
-                    ),
-                    on_log=(
-                        (lambda message: on_progress(0.45, f"Qwen3-TTS · {message}"))
-                        if on_progress
-                        else None
-                    ),
                 )
             else:
                 clips = []

@@ -10,10 +10,10 @@ import select
 import subprocess
 import sys
 import threading
-import time
 from collections import OrderedDict
 from pathlib import Path
 from textwrap import wrap
+
 
 MODEL_ID = "chatterbox-multilingual-v3"
 MODEL_NAME = "Chatterbox Multilingual V3"
@@ -527,7 +527,7 @@ class _FastT3Decoder:
 
 def _load_model(device, *, offline=False):
     import torch
-    from chatterbox.mtl_tts import ChatterboxMultilingualTTS, REPO_ID, _resolve_multilingual_t3_model
+    from chatterbox.mtl_tts import REPO_ID, ChatterboxMultilingualTTS, _resolve_multilingual_t3_model
     from huggingface_hub import snapshot_download
 
     if device == "auto":

@@ -238,9 +238,7 @@ def _media_result(client, provider, kind, model, prompt, attachments, video_dura
     body = {"model": model, "input": inputs, "store": False}
     if kind != "music":
         body["response_format"] = response_format
-    response = client.post(
-        f"{GOOGLE}/interactions", headers={"Api-Revision": "2026-05-20"}, json=body
-    )
+    response = client.post(f"{GOOGLE}/interactions", headers={"Api-Revision": "2026-05-20"}, json=body)
     interaction = response.raise_for_status().json()
     for step in interaction["steps"]:
         if step["type"] == "model_output":
