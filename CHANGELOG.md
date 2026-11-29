@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.3.6.1 — 2026-11-29
+
+### Added
+
+- Added an isolated Qwen3-TTS backend with progress and log forwarding, plus optional Sortformer diarization workers for dubbing.
+- Added a unified AI director, per-line translation assistance, SRT import/translation support, and expanded Studio documentation.
+- Added recovery-aware transcription checkpoints, speaker-turn alignment, dubbing review helpers, and cancellation/progress reporting for long-running work.
+- Added CUDA inference paths for Euler sampling, grouped convolution, and rotary-embedding caching, with fallback paths when capture is unavailable.
+
+### Updated
+
+- Updated the Studio interface, video dubbing workflow, localization catalog, and service coordination for audio models and GPU memory.
+- Removed the previous WhisperX diarization worker in favor of the optional Sortformer integration.
+- Added security policy and documentation covering local credentials, network boundaries, and provider configuration.
+
+### Documentation
+
+- Added [architecture](docs/arquitetura.md), [AI console](docs/console-ia.md), [GPU optimizations](docs/otimizacoes-gpu.md), and [security](docs/seguranca.md) guides.
+- Revised the README to describe supported workflows without claiming unverified performance measurements.
+
+## Unreleased
+
 ## 1.3.6
 
 - **Reference library.** Recent microphone recordings and audio references are available from Create audio after a page reload. Save a named favorite to reuse its audio and transcript across Studio sessions.

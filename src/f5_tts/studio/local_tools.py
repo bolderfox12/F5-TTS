@@ -3,6 +3,7 @@
 import gc
 import hashlib
 import json
+import logging
 import re
 import shutil
 import subprocess
@@ -16,9 +17,9 @@ import torch
 import torchaudio
 
 from f5_tts.audio import local_audio_input
-from f5_tts.studio import chatterbox_backend as chatterbox
+from f5_tts.studio import chatterbox_backend as chatterbox, qwen3_tts_backend as qwen3_tts
 from f5_tts.studio.dubbing_transcript import normalized_words, repeated_text, same_timed_line
-from f5_tts.studio.transcription_gaps import merge_recovered, recovery_windows
+from f5_tts.studio.transcription_gaps import merge_recovered, recovery_windows, speech_band, speech_segments
 
 
 LANGUAGES = {
@@ -31,7 +32,146 @@ LANGUAGES = {
     "ja": "jpn_Jpan",
     "zh": "zho_Hans",
 }
-ASR_MODELS = {"openai/whisper-small", "openai/whisper-large-v3-turbo"}
+KOTOBA_WHISPER_JA = "kotoba-tech/kotoba-whisper-v2.0"
+ASR_MODELS = {"openai/whisper-small", "openai/whisper-large-v3-turbo", KOTOBA_WHISPER_JA}
+FASTER_WHISPER_MODELS = {
+    "openai/whisper-small": "small",
+    "openai/whisper-large-v3-turbo": "large-v3-turbo",
+}
+ABBREVIATION_END = re.compile(
+    r"(?:\b(?:mr|mrs|ms|dr|st|sr|sra|prof|jr|vs)\.|(?:\b[a-z]\.){2,4}|\.{2,})$",
+    re.IGNORECASE,
+)
+SRT_TIMING = re.compile(
+    r"(\d{1,3}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*"
+    r"(\d{1,3}):(\d{2}):(\d{2})[,.](\d{3})"
+)
+
+
+def _ends_sentence(text):
+    stripped = (text or "").strip()
+    if not stripped:
+        return False
+    if stripped.endswith(("!", "?", "。", "！", "？")):
+        return True
+    if stripped.endswith("."):
+        return ABBREVIATION_END.search(stripped) is None
+    return False
+
+
+def _clamp_word_span(audio, start, end, text):
+    """Tighten impossibly long single-word Whisper spans to their active vocal burst."""
+    span = end - start
+    max_word = max(1.8, len(text) * 0.22)
+    if span <= max_word:
+        return start, end
+    first = max(0, min(len(audio), round(start * 16000)))
+    last = max(first, min(len(audio), round(end * 16000)))
+    segment = audio[first:last]
+    step = 640  # 40 ms at 16 kHz
+    frame_count = len(segment) // step
+    if frame_count < 2:
+        return start, min(end, start + max_word)
+    vocal = speech_band(segment, 16000)
+    rms = np.sqrt(np.mean(np.square(vocal[: frame_count * step].reshape(-1, step)), axis=1))
+    peak = float(rms.max(initial=0.0))
+    if peak < 0.0012:
+        return start, min(end, start + max_word)
+    active = np.flatnonzero(rms >= max(0.0015, peak * 0.18))
+    if active.size == 0:
+        return start, min(end, start + max_word)
+    groups = np.split(active, np.flatnonzero(np.diff(active) > 9) + 1)
+    best = max(groups, key=lambda group: float(rms[group].sum()))
+    new_start = max(start, start + best[0] * step / 16000 - 0.08)
+    new_end = min(end, start + (best[-1] + 1) * step / 16000 + 0.08)
+    if new_end - new_start > max_word * 1.6:
+        peak_index = int(best[int(np.argmax(rms[best]))])
+        center = start + (peak_index + 0.5) * step / 16000
+        new_start = max(start, center - max_word * 0.5)
+        new_end = min(end, center + max_word * 0.5)
+    if new_end <= new_start:
+        return start, min(end, start + max_word)
+    return float(new_start), float(new_end)
+
+
+def _speaker_for_span(start, end, speaker_turns):
+    """Map a word or segment span to its speaker turn, falling back to the nearest turn."""
+    coverage = {}
+    for turn in speaker_turns:
+        shared = min(end, turn["end"]) - max(start, turn["start"])
+        if shared > 0:
+            speaker = turn["speaker"]
+            coverage[speaker] = coverage.get(speaker, 0.0) + shared
+    if coverage:
+        return max(coverage, key=coverage.get), coverage
+    nearest = min(
+        speaker_turns,
+        key=lambda turn: max(0.0, start - turn["end"], turn["start"] - end),
+    )
+    return nearest["speaker"], {nearest["speaker"]: max(0.01, end - start)}
+
+
+def _build_faster_whisper_asr(model_id, cuda, offline):
+    """Optional faster-whisper backend with native Silero VAD and word timestamps."""
+    repo = FASTER_WHISPER_MODELS.get(model_id)
+    if not repo:
+        return None
+    try:
+        from faster_whisper import WhisperModel
+    except Exception:
+        logging.getLogger(__name__).info(
+            "faster-whisper is not installed; using the Transformers ASR backend instead."
+        )
+        return None
+    try:
+        model = WhisperModel(
+            repo,
+            device="cuda" if cuda else "cpu",
+            compute_type="float16" if cuda else "int8",
+            local_files_only=offline,
+        )
+    except Exception:
+        logging.getLogger(__name__).warning("faster-whisper unavailable for %s; falling back to transformers.", model_id)
+        return None
+
+    class _FasterWhisperAdapter:
+        is_faster_whisper = True
+
+        def detect_language_code(self, samples):
+            sample = np.asarray(samples[: min(len(samples), 30 * 16000)], dtype=np.float32)
+            _, info = model.transcribe(sample, vad_filter=True, without_timestamps=True)
+            return getattr(info, "language", None)
+
+        def __call__(self, audio_input, **call_options):
+            raw = np.asarray(audio_input["raw"], dtype=np.float32)
+            gen = call_options.get("generate_kwargs") or {}
+            want_words = call_options.get("return_timestamps") == "word"
+            kwargs = {
+                "task": gen.get("task", "transcribe"),
+                "language": gen.get("language") or None,
+                "word_timestamps": want_words,
+                "vad_filter": True,
+                "condition_on_previous_text": gen.get("condition_on_prev_tokens", True),
+            }
+            if "no_speech_threshold" in gen:
+                kwargs["no_speech_threshold"] = gen["no_speech_threshold"]
+            if "logprob_threshold" in gen:
+                kwargs["log_prob_threshold"] = gen["logprob_threshold"]
+            if "temperature" in gen:
+                kwargs["temperature"] = gen["temperature"]
+            segments_iter, _ = model.transcribe(raw, **kwargs)
+            chunks = []
+            texts = []
+            for seg in segments_iter:
+                texts.append(seg.text)
+                if want_words and getattr(seg, "words", None):
+                    for word in seg.words:
+                        chunks.append({"text": word.word, "timestamp": (float(word.start), float(word.end))})
+                else:
+                    chunks.append({"text": seg.text, "timestamp": (float(seg.start), float(seg.end))})
+            return {"text": "".join(texts).strip(), "chunks": chunks}
+
+    return _FasterWhisperAdapter()
 
 
 def srt_time(seconds):
@@ -201,10 +341,11 @@ class LocalTools:
         if block.get("model_project"):
             vocabulary = self.project_vocabulary(block["model_project"])
             payload["vocabulary_version"] = self.model_version(vocabulary)
-        if "precision" in settings and block.get("model_id") != chatterbox.MODEL_ID:
+        external_clone_model = block.get("model_id") in (chatterbox.MODEL_ID, *qwen3_tts.MODEL_IDS)
+        if "precision" in settings and not external_clone_model:
             payload["precision"] = settings["precision"]
-        if block.get("model_id") == chatterbox.MODEL_ID:
-            payload.update(model_id=chatterbox.MODEL_ID, language=block.get("language", chatterbox.DEFAULT_LANGUAGE))
+        if external_clone_model:
+            payload.update(model_id=block.get("model_id"), language=block.get("language", chatterbox.DEFAULT_LANGUAGE))
             payload.pop("steps")
             payload.pop("speed")
         elif block.get("model_id", "original") != "original":
@@ -359,7 +500,11 @@ class LocalTools:
             record["segments"][int(segment_index)]["text"] = text.strip()
             return self.store_transcript(record)
 
-    def _release_speech_model(self):
+    def _release_speech_model(self, *, keep_qwen=False, keep_chatterbox=False):
+        if not keep_qwen:
+            qwen3_tts.release_worker()
+        if not keep_chatterbox:
+            chatterbox.release_worker()
         self._model, self._model_key = None, None
         gc.collect()
         if torch.cuda.is_available():
@@ -385,6 +530,11 @@ class LocalTools:
         short_lines=False,
         on_review=None,
         cancel_event=None,
+        return_language=False,
+        resume_state=None,
+        on_checkpoint=None,
+        speech_windows=None,
+        speaker_turns=None,
     ):
         from f5_tts.studio.chatterbox_backend import SynthesisCancelled
 
@@ -394,7 +544,13 @@ class LocalTools:
 
         if model_id not in ASR_MODELS:
             raise ValueError("Escolha um modelo de transcrição da lista.")
-        if language and language not in LANGUAGES:
+        auto_language = language == "auto" or (language == "" and return_language)
+        if resume_state and resume_state.get("language") in LANGUAGES:
+            language = resume_state["language"]
+            auto_language = False
+        if model_id == KOTOBA_WHISPER_JA and language not in {"", "auto", "ja"}:
+            raise ValueError("Kotoba-Whisper é especializado em japonês. Selecione japonês como idioma de origem.")
+        if language and language != "auto" and language not in LANGUAGES:
             raise ValueError("Idioma não suportado pelo seletor.")
         if not self._operation.acquire(blocking=False):
             raise ValueError("Aguarde a operação em execução.")
@@ -403,20 +559,28 @@ class LocalTools:
             self._release_speech_model()
             asr = getattr(self, "_asr_factory", None)
             if asr is None:
-                from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor, pipeline
-
                 offline = bool(self.read().get("offline", False))
-                model = AutoModelForSpeechSeq2Seq.from_pretrained(model_id, local_files_only=offline)
-                processor = AutoProcessor.from_pretrained(model_id, local_files_only=offline)
                 device = self.read()["settings"]["device"]
                 cuda = torch.cuda.is_available() and device != "cpu"
-                asr = pipeline(
-                    "automatic-speech-recognition",
-                    model=model,
-                    tokenizer=processor.tokenizer,
-                    feature_extractor=processor.feature_extractor,
-                    device=0 if cuda else -1,
-                )
+                asr = _build_faster_whisper_asr(model_id, cuda, offline)
+                if asr is None:
+                    from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor, pipeline
+
+                    if model_id == KOTOBA_WHISPER_JA:
+                        model_options = {"local_files_only": offline}
+                        if cuda:
+                            model_options.update(torch_dtype=torch.float16, attn_implementation="sdpa")
+                        model = AutoModelForSpeechSeq2Seq.from_pretrained(model_id, **model_options)
+                    else:
+                        model = AutoModelForSpeechSeq2Seq.from_pretrained(model_id, local_files_only=offline)
+                    processor = AutoProcessor.from_pretrained(model_id, local_files_only=offline)
+                    asr = pipeline(
+                        "automatic-speech-recognition",
+                        model=model,
+                        tokenizer=processor.tokenizer,
+                        feature_extractor=processor.feature_extractor,
+                        device=0 if cuda else -1,
+                    )
             import librosa
 
             local_audio_input(source)
@@ -424,11 +588,45 @@ class LocalTools:
             duration = len(samples) / 16000
             if duration < 0.1:
                 raise ValueError("O arquivo não contém áudio suficiente.")
+            use_faster_whisper = getattr(asr, "is_faster_whisper", False) is True
+            if auto_language:
+                if model_id == KOTOBA_WHISPER_JA:
+                    language = "ja"
+                elif use_faster_whisper:
+                    detected_code = asr.detect_language_code(samples)
+                    if detected_code not in LANGUAGES:
+                        raise ValueError(
+                            "O idioma detectado não está disponível neste Studio. Escolha o idioma original manualmente."
+                        )
+                    language = detected_code
+                else:
+                    model = getattr(asr, "model", None)
+                    feature_extractor = getattr(asr, "feature_extractor", None)
+                    tokenizer = getattr(asr, "tokenizer", None)
+                    if model is None or feature_extractor is None or tokenizer is None:
+                        raise ValueError("Não foi possível detectar o idioma automaticamente neste modelo ASR.")
+                    sample = samples[: min(len(samples), 30 * 16000)]
+                    features = feature_extractor(sample, sampling_rate=16000, return_tensors="pt").input_features
+                    features = features.to(device=model.device, dtype=model.dtype)
+                    with torch.inference_mode():
+                        language_ids = model.detect_language(input_features=features)
+                    token = tokenizer.convert_ids_to_tokens(int(language_ids[0]))
+                    detected = re.fullmatch(r"<\|([a-z]{2,3})\|>", token)
+                    if detected is None or detected.group(1) not in LANGUAGES:
+                        raise ValueError(
+                            "O idioma detectado não está disponível neste Studio. Escolha o idioma original manualmente."
+                        )
+                    language = detected.group(1)
+
+            active_turns = list(speaker_turns) if speaker_turns else None
 
             def recognize(audio, offset=0, *, retry=False):
                 check_cancelled()
                 length = len(audio) / 16000
-                options = {"task": "transcribe", **({"language": language} if language else {})}
+                if length < 0.1:
+                    return []
+                language_option = "ja" if model_id == KOTOBA_WHISPER_JA else language
+                options = {"task": "transcribe", **({"language": language_option} if language_option else {})}
                 if short_lines:
                     options["condition_on_prev_tokens"] = False
                 if retry:
@@ -439,69 +637,161 @@ class LocalTools:
                         logprob_threshold=-1.0,
                         temperature=(0.0,),
                     )
-                result = asr(
-                    {"array": audio, "sampling_rate": 16000},
-                    chunk_length_s=30,
-                    batch_size=1,
-                    return_timestamps="word" if short_lines else True,
-                    generate_kwargs=options,
-                )
+
+                def audio_input():
+                    # Transformers removes keys from this mapping while preprocessing.
+                    # Build a fresh one for every fallback/retry invocation.
+                    return {"raw": audio, "sampling_rate": 16000}
+
+                call_options = {
+                    "return_timestamps": ("word" if short_lines else True)
+                    if model_id != KOTOBA_WHISPER_JA
+                    else True,
+                    "generate_kwargs": options,
+                }
+                # Only enable experimental seq2seq chunking if a single slice exceeds Whisper's 30 s window.
+                if model_id != KOTOBA_WHISPER_JA and not use_faster_whisper and length > 29.5:
+                    call_options.update(chunk_length_s=30, batch_size=1)
+                try:
+                    result = asr(audio_input(), **call_options)
+                except (RuntimeError, ValueError) as error:
+                    message = str(error).lower()
+                    if "torch.cat()" not in message or "non-empty list of tensors" not in message:
+                        raise
+                    logging.getLogger(__name__).warning(
+                        "Whisper returned an empty timestamp chunk; retrying with segment timestamps."
+                    )
+                    try:
+                        call_options["return_timestamps"] = True
+                        result = asr(audio_input(), **call_options)
+                    except (RuntimeError, ValueError) as fallback_error:
+                        fallback_message = str(fallback_error).lower()
+                        if (
+                            "torch.cat()" not in fallback_message
+                            or "non-empty list of tensors" not in fallback_message
+                        ):
+                            raise
+                        midpoint = len(audio) // 2
+                        if length <= 0.75 or midpoint <= 0 or midpoint >= len(audio):
+                            logging.getLogger(__name__).warning(
+                                "Whisper could not timestamp a short audio fragment; skipping it to preserve sync."
+                            )
+                            return []
+                        logging.getLogger(__name__).warning(
+                            "Whisper could not timestamp an audio chunk; splitting it and retrying with timestamps."
+                        )
+                        first_half = recognize(audio[:midpoint], offset, retry=True)
+                        second_half = recognize(audio[midpoint:], offset + midpoint / 16000, retry=True)
+                        return first_half + second_half
                 check_cancelled()
                 chunks = result.get("chunks") or [{"text": result.get("text", ""), "timestamp": (0, length)}]
+                word_mode = short_lines and call_options["return_timestamps"] == "word"
                 rows = []
                 words = 0
                 previous_word = None
+                max_words = 18 if active_turns else 14
+                max_line_seconds = 7.0 if active_turns else 5.0
+                max_pause_seconds = 0.55 if active_turns else 0.35
                 for chunk in chunks:
                     raw_text = chunk["text"]
                     text = raw_text.strip()
                     if not text:
                         continue
-                    start, end = chunk.get("timestamp", (0, length))
-                    if short_lines and start is not None and end is not None:
-                        word = {"start": start, "end": end, "text": text}
+                    local_start, local_end = chunk.get("timestamp", (0, length))
+                    if short_lines and local_start is not None and local_end is not None:
+                        word = {"start": local_start, "end": local_end, "text": text}
                         if previous_word and same_timed_line(previous_word, word):
                             continue
                         previous_word = word
-                    start = max(rows[-1]["end"] if rows else offset, offset + float(start or 0))
-                    end = offset + min(length, float(end if end is not None else length))
+                    local_start = float(local_start or 0)
+                    local_end = min(length, float(local_end if local_end is not None else length))
+                    if word_mode and local_end > local_start:
+                        local_start, local_end = _clamp_word_span(audio, local_start, local_end, text)
+                    start = max(rows[-1]["end"] if rows else offset, offset + local_start)
+                    end = offset + local_end
                     if end > start:
+                        word_speaker = None
+                        word_cov = None
+                        if active_turns:
+                            word_speaker, word_cov = _speaker_for_span(start, end, active_turns)
                         if short_lines and rows:
                             line = rows[-1]
+                            same_speaker = (not active_turns) or (line.get("speaker") == word_speaker)
                             if (
-                                words < 14
-                                and end - line["start"] <= 5
-                                and start - line["end"] < 0.35
-                                and not line["text"].endswith((".", "!", "?", "。", "！", "？"))
+                                same_speaker
+                                and words < max_words
+                                and end - line["start"] <= max_line_seconds
+                                and start - line["end"] < max_pause_seconds
+                                and not _ends_sentence(line["text"])
                             ):
                                 separator = " " if raw_text[:1].isspace() else ""
                                 line["text"] += separator + text
                                 line["end"] = end
+                                if active_turns and word_cov:
+                                    cov = line["_speaker_cov"]
+                                    for spk, shared in word_cov.items():
+                                        cov[spk] = cov.get(spk, 0.0) + shared
                                 words += 1
                                 continue
-                        rows.append({"start": start, "end": end, "text": text})
+                        entry = {"start": start, "end": end, "text": text}
+                        if active_turns and word_speaker is not None:
+                            entry["speaker"] = word_speaker
+                            entry["_speaker_cov"] = dict(word_cov or {})
+                        rows.append(entry)
                         words = 1
+                if active_turns:
+                    for row in rows:
+                        cov = row.pop("_speaker_cov", None) or {}
+                        primary = row.get("speaker")
+                        line_len = max(0.05, row["end"] - row["start"])
+                        row["overlap"] = any(
+                            spk != primary and shared > 0.12 and shared / line_len >= 0.12
+                            for spk, shared in cov.items()
+                        )
                 return rows
 
-            segments = recognize(samples)
-            if short_lines and any(
-                len(normalized_words(row["text"])) >= 7 and repeated_text(row["text"]) for row in segments
-            ):
-                if on_review:
-                    on_review()
-                reviewed = []
-                for row in segments:
-                    original_words = normalized_words(row["text"])
-                    if len(original_words) < 7 or not repeated_text(row["text"]):
-                        reviewed.append(row)
-                        continue
-                    first, last = round(row["start"] * 16000), round(row["end"] * 16000)
-                    retry_lines = recognize(samples[first:last], first / 16000, retry=True)
-                    retry_text = " ".join(line["text"] for line in retry_lines)
-                    overlap = set(original_words) & set(normalized_words(retry_text))
-                    reviewed.extend(retry_lines if overlap and not repeated_text(retry_text) else [row])
-                segments = reviewed
-            if recover_missing:
-                windows = recovery_windows(samples, 16000, segments)
+            cached_segments = resume_state.get("segments") if isinstance(resume_state, dict) else None
+            if cached_segments:
+                segments = cached_segments
+                transcription_complete = bool(resume_state.get("complete"))
+            else:
+                windows_to_run = list(speech_windows) if speech_windows else None
+                if windows_to_run is None and not use_faster_whisper and duration > 29.5:
+                    detected_windows = speech_segments(samples, 16000, max_window=24.0)
+                    if detected_windows:
+                        windows_to_run = detected_windows
+                if windows_to_run:
+                    segments = []
+                    for win_start, win_end in windows_to_run:
+                        first = max(0, min(len(samples), round(win_start * 16000)))
+                        last = max(first, min(len(samples), round(win_end * 16000)))
+                        if last - first >= 1600:
+                            segments.extend(recognize(samples[first:last], first / 16000))
+                    segments.sort(key=lambda row: (row["start"], row["end"]))
+                else:
+                    segments = recognize(samples)
+                if short_lines and any(
+                    len(normalized_words(row["text"])) >= 7 and repeated_text(row["text"]) for row in segments
+                ):
+                    if on_review:
+                        on_review()
+                    reviewed = []
+                    for row in segments:
+                        original_words = normalized_words(row["text"])
+                        if len(original_words) < 7 or not repeated_text(row["text"]):
+                            reviewed.append(row)
+                            continue
+                        first, last = round(row["start"] * 16000), round(row["end"] * 16000)
+                        retry_lines = recognize(samples[first:last], first / 16000, retry=True)
+                        retry_text = " ".join(line["text"] for line in retry_lines)
+                        overlap = set(original_words) & set(normalized_words(retry_text))
+                        reviewed.extend(retry_lines if overlap and not repeated_text(retry_text) else [row])
+                    segments = reviewed
+                transcription_complete = False
+                if on_checkpoint:
+                    on_checkpoint(segments, language, False)
+            if recover_missing and not transcription_complete:
+                windows = recovery_windows(samples, 16000, segments, speaker_turns=active_turns)
                 if windows and on_recovery:
                     on_recovery()
                 additions = []
@@ -509,10 +799,12 @@ class LocalTools:
                     first = round(start * 16000)
                     additions.extend(recognize(samples[first : round(end * 16000)], first / 16000, retry=True))
                 segments = merge_recovered(segments, additions, windows)
+            if on_checkpoint and not transcription_complete:
+                on_checkpoint(segments, language, True)
             if not segments:
                 raise ValueError("Não foi reconhecida fala. Confira o arquivo e o idioma.")
             if return_segments:
-                return segments
+                return (segments, language) if return_language else segments
             if not save_record:
                 return " ".join(segment["text"] for segment in segments)
             return self.store_transcript(
@@ -547,6 +839,37 @@ class LocalTools:
                 "created_at": datetime.now(timezone.utc).isoformat(),
             }
         )
+
+    def translate_srt_file(self, source, source_language, target_language):
+        if source_language not in LANGUAGES or target_language not in LANGUAGES or source_language == target_language:
+            raise ValueError("Escolha idiomas de origem e destino diferentes.")
+        source = self.managed_upload(source)
+        try:
+            content = source.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeError):
+            raise ValueError("Não foi possível ler o arquivo SRT. Confira a codificação e tente novamente.") from None
+
+        def seconds(groups):
+            hours, minutes, whole, milliseconds = map(int, groups)
+            return hours * 3600 + minutes * 60 + whole + milliseconds / 1000
+
+        cues = []
+        for block in re.split(r"\n\s*\n", content.strip()):
+            match = SRT_TIMING.search(block)
+            if not match:
+                continue
+            start = seconds(match.groups()[:4])
+            end = seconds(match.groups()[4:])
+            text = block[match.end() :].partition("\n")[2].strip()
+            if text and end > start:
+                cues.append({"start": start, "end": end, "text": text})
+        if not cues:
+            raise ValueError("Não foi possível ler as legendas SRT.")
+
+        translated = self.translate_segments(cues, source_language, target_language)
+        output = self.outputs / f"{uuid4().hex}-{target_language}.srt"
+        output.write_text(subtitles(translated), encoding="utf-8")
+        return str(output)
 
     def translate_segments(self, segments, source_language, target_language):
         if source_language not in LANGUAGES or target_language not in LANGUAGES or source_language == target_language:

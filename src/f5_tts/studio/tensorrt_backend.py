@@ -1,6 +1,8 @@
 """Optional client for the project's TensorRT-LLM/Triton F5-TTS runtime."""
 
-from urllib.parse import quote
+import ipaddress
+import re
+from urllib.parse import quote, urlsplit
 
 import httpx
 import numpy as np
@@ -8,26 +10,53 @@ import soundfile as sf
 
 
 SAMPLE_RATE = 24000
+_MODEL_NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,100}")
+_BLOCKED_HOSTS = {"metadata.google.internal", "metadata.goog", "169.254.169.254", "100.100.100.200"}
+
+
+def _validate_model_name(model_name):
+    name = (model_name or "").strip()
+    if not _MODEL_NAME_RE.fullmatch(name) or ".." in name:
+        raise ValueError("Informe um nome de modelo Triton válido (letras, números, ponto, traço ou sublinhado).")
+    return name
 
 
 def _base_url(url):
     url = (url or "").strip().rstrip("/")
-    if not url.startswith(("http://", "https://")):
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    if (
+        parsed.scheme not in ("http", "https")
+        or not host
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+    ):
         raise ValueError("Informe o endereço HTTP do servidor Triton (por exemplo, http://localhost:8000).")
-    return url
+    if host in _BLOCKED_HOSTS:
+        raise ValueError("Endereço Triton recusado por segurança.")
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        addr = None
+    if addr is not None and (addr.is_link_local or addr.is_multicast or addr.is_unspecified):
+        raise ValueError("Endereço Triton recusado por segurança.")
+    return f"{parsed.scheme}://{parsed.netloc}{parsed.path.rstrip('/')}"
 
 
 def check_connection(url, model_name="f5_tts", timeout=5):
     """Raise a readable error unless Triton and the configured model are ready."""
     base = _base_url(url)
+    safe_model = _validate_model_name(model_name)
     try:
-        with httpx.Client(timeout=timeout, trust_env=False) as client:
+        with httpx.Client(timeout=timeout, trust_env=False, follow_redirects=False) as client:
             response = client.get(f"{base}/v2/health/ready")
             response.raise_for_status()
-            response = client.get(f"{base}/v2/models/{quote(model_name, safe='')}/ready")
+            response = client.get(f"{base}/v2/models/{quote(safe_model, safe='')}/ready")
             response.raise_for_status()
     except httpx.HTTPError as error:
-        raise RuntimeError(f"Não foi possível conectar ao Triton ou o modelo {model_name!r} não está pronto: {error}") from error
+        raise RuntimeError(f"Não foi possível conectar ao Triton ou o modelo {safe_model!r} não está pronto: {error}") from error
     return True
 
 
@@ -57,9 +86,10 @@ def synthesize(url, reference_path, reference_text, target_text, destination, mo
         ]
     }
     base = _base_url(url)
+    safe_model = _validate_model_name(model_name)
     try:
-        with httpx.Client(timeout=timeout, trust_env=False) as client:
-            response = client.post(f"{base}/v2/models/{quote(model_name, safe='')}/infer", json=data)
+        with httpx.Client(timeout=timeout, trust_env=False, follow_redirects=False) as client:
+            response = client.post(f"{base}/v2/models/{quote(safe_model, safe='')}/infer", json=data)
             response.raise_for_status()
             result = response.json()
     except httpx.HTTPStatusError as error:

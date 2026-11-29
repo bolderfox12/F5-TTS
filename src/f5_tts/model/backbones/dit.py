@@ -315,6 +315,21 @@ class DiT(nn.Module):
 
     def clear_cache(self):
         self.text_cond, self.text_uncond = None, None
+        cache = self.__dict__.get("_cache_local")
+        if cache is not None:
+            cache.rope = None
+            cache.rope_seq_len = None
+
+    def _get_rope(self, seq_len: int, cache: bool):
+        if cache:
+            local = self._get_cache_local()
+            if getattr(local, "rope_seq_len", None) == seq_len and getattr(local, "rope", None) is not None:
+                return local.rope
+            rope = self.rotary_embed.forward_from_seq_len(seq_len)
+            local.rope = rope
+            local.rope_seq_len = seq_len
+            return rope
+        return self.rotary_embed.forward_from_seq_len(seq_len)
 
     def forward(
         self,
@@ -335,21 +350,31 @@ class DiT(nn.Module):
         # t: conditioning time, text: text, x: noised audio + cond audio + text
         t = self.time_embed(time)
         if cfg_infer:  # pack cond & uncond forward: b n d -> 2b n d
-            x_cond = self.get_input_embed(
-                x, cond, text, drop_audio_cond=False, drop_text=False, cache=cache, audio_mask=mask
-            )
-            x_uncond = self.get_input_embed(
-                x, cond, text, drop_audio_cond=True, drop_text=True, cache=cache, audio_mask=mask
-            )
-            x = torch.cat((x_cond, x_uncond), dim=0)
-            t = torch.cat((t, t), dim=0)
+            if self.text_uncond is None or self.text_cond is None or not cache:
+                text_seq_len = x.shape[1] if mask is None else mask.sum(dim=1)
+                text_cond = self.text_embed(text, seq_len=text_seq_len, drop_text=False)
+                text_uncond = self.text_embed(text, seq_len=text_seq_len, drop_text=True)
+                if cache:
+                    self.text_cond = text_cond
+                    self.text_uncond = text_uncond
+            else:
+                text_cond = self.text_cond
+                text_uncond = self.text_uncond
             mask = torch.cat((mask, mask), dim=0) if mask is not None else None
+            x = self.input_embed(
+                torch.cat((x, x), dim=0),
+                torch.cat((cond, torch.zeros_like(cond)), dim=0),
+                torch.cat((text_cond, text_uncond), dim=0),
+                drop_audio_cond=False,
+                audio_mask=mask,
+            )
+            t = torch.cat((t, t), dim=0)
         else:
             x = self.get_input_embed(
                 x, cond, text, drop_audio_cond=drop_audio_cond, drop_text=drop_text, cache=cache, audio_mask=mask
             )
 
-        rope = self.rotary_embed.forward_from_seq_len(seq_len)
+        rope = self._get_rope(seq_len, cache)
 
         if self.long_skip_connection is not None:
             residual = x

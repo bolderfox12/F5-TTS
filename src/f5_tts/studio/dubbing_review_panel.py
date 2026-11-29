@@ -24,6 +24,10 @@ def speech_card(
     suggestions=(),
     apply=None,
     gemini_style=None,
+    speaking_rate=None,
+    translate_line=None,
+    ask_about_line=None,
+    chat_history=None,
     synthesis_state=None,
     transcript_issue="",
     remove=None,
@@ -79,6 +83,7 @@ def speech_card(
                     "repeat": "Revisar repetição na transcrição",
                     "duplicate": "Fala duplicada no mesmo trecho",
                     "nearby": "Revisar fala repetida no trecho vizinho",
+                    "timing": "Duração suspeita · conferir áudio e tempos",
                 }
                 ui.badge(t(issue_labels[transcript_issue]), color="deep-orange-9")
             if row.get("overlap"):
@@ -122,21 +127,66 @@ def speech_card(
             ui.label(t("Fala original")).classes("text-sm")
             ui.audio(str(row["reference"])).props("preload=none").classes("w-full max-w-sm")
 
-        def replace_translation(event):
-            change("translated", event.value)
+        def apply_translation(value):
+            change("translated", value)
             if synthesis_state is not None:
-                confirm_repeat.set_visibility(needs_translation_review(row, event.value or "", transcript_issue))
+                confirm_repeat.set_visibility(needs_translation_review(row, value or "", transcript_issue))
             if preview and synthesis_state is None:
-                mini_player.set_visibility(event.value == translated)
-                badge.set_visibility(event.value == translated)
+                mini_player.set_visibility(value == translated)
+                badge.set_visibility(value == translated)
+
+        def replace_translation(event):
+            apply_translation(event.value)
 
         with ui.element("div").classes("w-full grid grid-cols-1 md:grid-cols-2 gap-3"):
             ui.textarea(
                 t("Transcrição original"), value=row["text"], on_change=lambda event: change("text", event.value)
             ).props("outlined dense autogrow").set_enabled(not busy)
-            ui.textarea(t("Texto traduzido"), value=translated, on_change=replace_translation).props(
+            translated_editor = ui.textarea(t("Texto traduzido"), value=translated, on_change=replace_translation).props(
                 "outlined dense autogrow"
             ).set_enabled(not busy)
+        if translate_line:
+
+            async def translate_this_line():
+                result = await translate_line()
+                if result:
+                    translated_editor.set_value(result)
+                    apply_translation(result)
+
+            ui.button(t("Traduzir somente esta fala"), icon="translate", on_click=translate_this_line).props(
+                "outline no-caps"
+            ).set_enabled(not busy)
+        if ask_about_line and chat_history is not None:
+            with ui.expansion(t("Perguntar sobre esta fala a GPT ou Gemini"), icon="forum").classes("w-full"):
+                chat_messages = ui.column().classes("w-full gap-2")
+
+                def show_chat():
+                    chat_messages.clear()
+                    with chat_messages:
+                        for message in chat_history:
+                            with ui.card().classes("w-full p-2"):
+                                ui.label(t("Você") if message["role"] == "user" else t("Assistente")).classes(
+                                    "text-xs font-semibold"
+                                )
+                                ui.label(message["text"]).classes("whitespace-pre-wrap")
+
+                show_chat()
+                question = ui.textarea(t("Sua pergunta sobre esta fala")).props(
+                    "outlined dense autogrow maxlength=2000"
+                ).classes("w-full")
+
+                async def ask():
+                    prompt = (question.value or "").strip()
+                    if not prompt:
+                        return
+                    answer = await ask_about_line(prompt, chat_history)
+                    if answer:
+                        question.set_value("")
+                        show_chat()
+
+                ui.button(t("Enviar pergunta"), icon="send", on_click=ask).props("outline no-caps").set_enabled(
+                    not busy
+                )
         if synthesis_state is not None:
             confirm_repeat = (
                 ui.button(
@@ -164,6 +214,15 @@ def speech_card(
             ).classes("w-full").set_enabled(not busy).tooltip(
                 t("Exemplo: voz baixa, tensa e com uma pausa antes do final.")
             )
+        if speaking_rate is not None:
+            ui.label(t("Ritmo da fala no Google Cloud TTS (1,0 = normal)"))
+            ui.slider(
+                min=0.7,
+                max=1.3,
+                step=0.05,
+                value=speaking_rate,
+                on_change=lambda event: change("speaking_rate", event.value),
+            ).props("label-always").classes("w-full max-w-md").set_enabled(not busy)
         if takes_panel:
             takes_panel()
         else:
@@ -172,9 +231,11 @@ def speech_card(
                     mini_player = (
                         ui.audio(preview[0] if preview else "").props("preload=none").classes("w-full max-w-sm")
                     )
-                ui.button(t("Regerar fala"), icon="refresh", on_click=regenerate).props("outline no-caps").set_enabled(
-                    not busy
-                )
+                generate_button = ui.button(
+                    t("Regerar fala") if preview else t("Gerar áudio"),
+                    icon="refresh" if preview else "record_voice_over",
+                    on_click=regenerate,
+                ).props("outline no-caps").set_enabled(not busy)
 
             if shorten:
                 ui.button(t("Encurtar fala com Gemini"), icon="translate", on_click=shorten).props(
@@ -203,6 +264,8 @@ def speech_card(
                     preview = clip
                     mini_player.set_source(clip[0] if clip else "")
                 mini_player.set_visibility(clip is not None)
+                generate_button.set_text(t("Regerar fala") if clip else t("Gerar áudio"))
+                generate_button.props("icon=refresh" if clip else "icon=record_voice_over")
                 synthesis_badge.set_visibility(bool(state))
                 synthesis_badge.set_text(t(state))
                 synthesis_badge.props("color=positive" if state == "OK" else "color=negative")

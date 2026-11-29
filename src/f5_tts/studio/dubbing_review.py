@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 import soundfile as sf
 from pydantic import BaseModel, Field
 
-from f5_tts.studio import chatterbox_backend as chatterbox, gemini_tts, google_cloud_tts
+from f5_tts.studio import chatterbox_backend as chatterbox, gemini_tts, google_cloud_tts, qwen3_tts_backend as qwen3_tts
 from f5_tts.studio.adr_audio import HUMAN_TREATMENT, Take, save_take
 from f5_tts.studio.dubbing_transcript import repeated_text
 from f5_tts.studio.script_review import shorten_dubbing_line
@@ -33,6 +33,8 @@ class VoiceRequest(BaseModel):
     reference_id: UUID | None = None
     gemini_voice: str | None = None
     gemini_style: str = Field(default="", max_length=500)
+    speaking_rate: float = Field(default=1.0, ge=0.25, le=2.0)
+    qwen_x_vector_only: bool = True
 
 
 class ReviewLine(VoiceRequest):
@@ -196,6 +198,8 @@ class DubbingProject:
             voice = request.gemini_voice or gemini_tts.default_voice(request.speaker)
             if voice not in gemini_tts.VOICES:
                 raise ValueError("Escolha uma voz Gemini TTS disponível.")
+            if request.model == google_cloud_tts.MODEL_ID:
+                return request.model, request.language, text, voice, request.gemini_style.strip(), request.speaking_rate
             return request.model, request.language, text, voice, request.gemini_style.strip()
         reference = self.rows.get(request.reference_id or identifier)
         if reference is None:
@@ -210,6 +214,17 @@ class DubbingProject:
         path = reference.get("reference")
         if path is None:
             raise ValueError("Selecione uma referência para este personagem.")
+        if request.model in qwen3_tts.MODEL_IDS:
+            if request.language not in qwen3_tts.LANGUAGES:
+                raise ValueError("Escolha um idioma disponível no Qwen3-TTS.")
+            return (
+                request.model,
+                request.language,
+                text,
+                path,
+                reference.get("reference_transcript", reference["text"]),
+                bool(request.qwen_x_vector_only),
+            )
         return request.model, request.language, text, path, reference.get("reference_transcript", reference["text"])
 
     def _voice_cache_path(self, key):
@@ -304,16 +319,21 @@ class DubbingProject:
                 folder = Path(folder)
                 generated = {}
                 casts = {}
+                qwen_casts = {}
                 for index, key in enumerate(pending):
                     check_cancelled()
-                    model, language, text, reference, transcript = key
+                    model, language, text, reference, transcript, *options = key
                     if model in GEMINI_VOICE_MODELS:
                         output = folder / f"{index}.wav"
                         self._active_cloud_voice = key
                         self.voice_revision += 1
                         try:
                             if model == google_cloud_tts.MODEL_ID:
-                                google_cloud_tts.synthesize(text, language, reference, transcript, cloud_auth, output)
+                                speaking_rate = options[0] if options else 1.0
+                                google_cloud_tts.synthesize(
+                                    text, language, reference, transcript, cloud_auth, output,
+                                    speaking_rate=speaking_rate,
+                                )
                             else:
                                 gemini_tts.synthesize(text, reference, transcript, gemini_key, output)
                             self._publish_voice(key, output)
@@ -326,6 +346,14 @@ class DubbingProject:
                         output = folder / f"{index}.wav" if force else self._voice_cache_path(key)
                         output.parent.mkdir(parents=True, exist_ok=True)
                         casts.setdefault(language, {}).setdefault(reference, []).append((text, output))
+                        generated[key] = output
+                    elif model in qwen3_tts.MODEL_IDS:
+                        output = folder / f"{index}.wav" if force else self._voice_cache_path(key)
+                        output.parent.mkdir(parents=True, exist_ok=True)
+                        x_vector_only = bool(options[0]) if options else True
+                        qwen_casts.setdefault((model, language, x_vector_only), {}).setdefault(
+                            (reference, transcript), []
+                        ).append((text, output))
                         generated[key] = output
                     else:
                         entry = service.generate(
@@ -345,7 +373,7 @@ class DubbingProject:
                         report(finished)
                 if casts:
                     _, python = _tools(service)
-                    service._release_speech_model()
+                    service._release_speech_model(keep_chatterbox=True)
                     data = service.read()
                     for language, cast in casts.items():
                         chatterbox.synthesize_cast(
@@ -355,6 +383,36 @@ class DubbingProject:
                             data["settings"]["device"],
                             offline=bool(data.get("offline")),
                             on_progress=lambda count, previous=finished: report(previous + count),
+                            cancel_event=cancel_event,
+                        )
+                        finished += sum(len(lines) for lines in cast.values())
+                        report(finished)
+                if qwen_casts:
+                    if not qwen3_tts.installed(service.home):
+                        raise ValueError("Instale o ambiente isolado do Qwen3-TTS nesta tela antes de usá-lo.")
+                    python = qwen3_tts.qwen_python(service.home)
+                    service._release_speech_model(keep_qwen=True)
+                    data = service.read()
+                    for (model_id, language, x_vector_only), cast in qwen_casts.items():
+                        qwen3_tts.synthesize_cast(
+                            python,
+                            [(ref, ref_text, lines) for (ref, ref_text), lines in cast.items()],
+                            language,
+                            data["settings"]["device"],
+                            model_id=model_id,
+                            x_vector_only=x_vector_only,
+                            offline=bool(data.get("offline")),
+                            on_progress=lambda count, previous=finished: report(previous + count),
+                            on_status=(
+                                (lambda percent, message: on_progress(percent / 100, message))
+                                if on_progress
+                                else None
+                            ),
+                            on_log=(
+                                (lambda message: on_progress(0.45, f"Qwen3-TTS · {message}"))
+                                if on_progress
+                                else None
+                            ),
                             cancel_event=cancel_event,
                         )
                         finished += sum(len(lines) for lines in cast.values())

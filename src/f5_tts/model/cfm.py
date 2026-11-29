@@ -11,6 +11,7 @@ d - dimension
 from __future__ import annotations
 
 from random import random
+import threading
 from typing import Callable
 
 import torch
@@ -29,6 +30,8 @@ from f5_tts.model.utils import (
     list_str_to_tensor,
     mask_from_frac_lengths,
 )
+
+_CUDA_GRAPH_LOCK = threading.Lock()
 
 
 class CFM(nn.Module):
@@ -160,40 +163,33 @@ class CFM(nn.Module):
 
         # neural ode
 
-        def fn(t, x):
-            nonlocal completed_steps
-            # at each step, conditioning is fixed
-            # step_cond = torch.where(cond_mask, cond, torch.zeros_like(cond))
-
-            # predict flow (cond)
+        def velocity(t_step, x_step):
             if cfg_strength < 1e-5:
-                pred = self.transformer(
-                    x=x,
+                return self.transformer(
+                    x=x_step,
                     cond=step_cond,
                     text=text,
-                    time=t,
+                    time=t_step,
                     mask=mask,
                     drop_audio_cond=False,
                     drop_text=False,
                     cache=True,
                 )
-                completed_steps += 1
-                if progress_callback:
-                    progress_callback(completed_steps, total_steps)
-                return pred
-
-            # predict flow (cond and uncond), for classifier-free guidance
             pred_cfg = self.transformer(
-                x=x,
+                x=x_step,
                 cond=step_cond,
                 text=text,
-                time=t,
+                time=t_step,
                 mask=mask,
                 cfg_infer=True,
                 cache=True,
             )
             pred, null_pred = torch.chunk(pred_cfg, 2, dim=0)
-            result = pred + (pred - null_pred) * cfg_strength
+            return pred + (pred - null_pred) * cfg_strength
+
+        def fn(t_step, x_step):
+            nonlocal completed_steps
+            result = velocity(t_step, x_step)
             completed_steps += 1
             if progress_callback:
                 progress_callback(completed_steps, total_steps)
@@ -226,10 +222,59 @@ class CFM(nn.Module):
         if sway_sampling_coef is not None:
             t = t + sway_sampling_coef * (torch.cos(torch.pi / 2 * t) - 1 + t)
 
-        trajectory = odeint(fn, y0, t, **self.odeint_kwargs)
-        self.transformer.clear_cache()
-
-        sampled = trajectory[-1]
+        use_fast_euler = (
+            self.odeint_kwargs.get("method", "euler") == "euler"
+            and y0.is_cuda
+            and not torch.is_grad_enabled()
+            and not duplicate_test
+            and total_steps > 0
+        )
+        if use_fast_euler:
+            dts = t[1:] - t[:-1]
+            # Step 0 runs eagerly on a side stream to populate text/RoPE caches and warm up the CUDA Graph stream.
+            x_cur = y0
+            graph = None
+            x_buf = t_buf = dt_buf = None
+            if total_steps >= 4:
+                try:
+                    with _CUDA_GRAPH_LOCK:
+                        stream = torch.cuda.Stream()
+                        stream.wait_stream(torch.cuda.current_stream())
+                        with torch.cuda.stream(stream):
+                            v0 = velocity(t[0], x_cur)
+                            x_cur = x_cur + v0 * dts[0]
+                            x_buf = x_cur.clone()
+                            t_buf = t[1].clone()
+                            dt_buf = dts[1].clone()
+                        torch.cuda.current_stream().wait_stream(stream)
+                        if progress_callback:
+                            progress_callback(1, total_steps)
+                        graph = torch.cuda.CUDAGraph()
+                        with torch.cuda.graph(graph, stream=stream, capture_error_mode="thread_local"):
+                            x_buf.add_(velocity(t_buf, x_buf) * dt_buf)
+                    for step_idx in range(1, total_steps):
+                        t_buf.copy_(t[step_idx])
+                        dt_buf.copy_(dts[step_idx])
+                        graph.replay()
+                        if progress_callback:
+                            progress_callback(step_idx + 1, total_steps)
+                    sampled = x_buf
+                except RuntimeError:
+                    graph = None
+                    self.transformer.clear_cache()
+                    x_cur = y0
+            if graph is None:
+                for step_idx in range(total_steps):
+                    x_cur = x_cur + velocity(t[step_idx], x_cur) * dts[step_idx]
+                    if progress_callback:
+                        progress_callback(step_idx + 1, total_steps)
+                sampled = x_cur
+            self.transformer.clear_cache()
+            trajectory = sampled.unsqueeze(0)
+        else:
+            trajectory = odeint(fn, y0, t, **self.odeint_kwargs)
+            self.transformer.clear_cache()
+            sampled = trajectory[-1]
         out = sampled
         out = torch.where(cond_mask, cond, out)
 

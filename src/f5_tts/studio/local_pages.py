@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from threading import Event
+from uuid import uuid4
 
 from nicegui import ui
 
@@ -9,10 +10,18 @@ from f5_tts.studio import chatterbox_backend as chatterbox
 from f5_tts.studio.montage_page import send_to_video_editor
 from f5_tts.studio.audio_timeline import AudioTimeline
 from f5_tts.studio.i18n import localized_options
+from f5_tts.studio.local_tools import KOTOBA_WHISPER_JA
 from f5_tts.studio.music_preview import music_preview
 
 
-LANGUAGES = {"pt": "Português", "en": "Inglês", "es": "Espanhol", "fr": "Francês", "de": "Alemão"}
+LANGUAGES = {
+    "pt": "Português",
+    "en": "Inglês",
+    "es": "Espanhol",
+    "fr": "Francês",
+    "de": "Alemão",
+    "ja": "Japonês · 日本語",
+}
 
 
 def register_local_pages(service, shell, action, audio_upload):
@@ -257,11 +266,79 @@ def register_local_pages(service, shell, action, audio_upload):
     @ui.page("/transcription")
     def transcription_page():
         paths, state = [], {"record": None, "segment": None}
+        subtitle_state = {"source": None, "translated": None}
         with shell("Transcrição e legendas"):
             ui.label(t("Do áudio para o texto.")).classes("studio-title")
             ui.label(
                 t("Transcreva, revise e baixe TXT ou SRT. O processamento acontece no seu PC, sem API paga.")
             ).classes("studio-muted")
+            with ui.card().classes("studio-card w-full gap-3"):
+                ui.label(t("Traduzir um arquivo de legendas SRT")).classes("text-lg font-semibold")
+                ui.label(
+                    t("Envie um SRT existente. A tradução mantém os tempos e a numeração das legendas e usa o modelo local NLLB-200.")
+                ).classes("studio-muted")
+                subtitle_status = ui.label(t("Envie um arquivo .srt para começar."))
+
+                async def receive_srt(event):
+                    if not event.file.name.lower().endswith(".srt"):
+                        return ui.notify(t("Envie um arquivo SRT."), type="warning")
+                    path = service.uploads / f"{uuid4().hex}-subtitle.srt"
+                    try:
+                        await event.file.save(path)
+                    except Exception as error:
+                        path.unlink(missing_ok=True)
+                        return ui.notify(t(str(error)), type="negative")
+                    subtitle_state.update(source=str(path), translated=None)
+                    subtitle_status.set_text(t("SRT pronto para tradução: {value_0}", value_0=Path(path).name))
+                    download_srt.set_visibility(False)
+
+                ui.upload(
+                    label=t("Arraste um arquivo SRT ou clique para escolher"),
+                    auto_upload=True,
+                    max_file_size=20_000_000,
+                    max_files=1,
+                    on_upload=receive_srt,
+                    on_rejected=lambda: ui.notify(t("Envie um arquivo SRT de até 20 MB."), type="warning"),
+                ).props('accept=".srt"').classes("w-full")
+                with ui.row().classes("w-full gap-3"):
+                    subtitle_source_language = ui.select(
+                        localized_options(LANGUAGES, t), value="en", label=t("Idioma de origem")
+                    ).props("outlined")
+                    subtitle_target_language = ui.select(
+                        localized_options(LANGUAGES, t), value="pt", label=t("Traduzir para")
+                    ).props("outlined")
+
+                async def translate_srt():
+                    if not subtitle_state["source"]:
+                        return ui.notify(t("Envie um arquivo SRT primeiro."), type="warning")
+                    if subtitle_source_language.value == subtitle_target_language.value:
+                        return ui.notify(t("Escolha idiomas de origem e destino diferentes."), type="warning")
+                    subtitle_button.disable()
+                    subtitle_status.set_text(t("Traduzindo as legendas no computador…"))
+                    try:
+                        translated = await action(
+                            service.translate_srt_file,
+                            subtitle_state["source"],
+                            subtitle_source_language.value,
+                            subtitle_target_language.value,
+                        )
+                        if translated:
+                            subtitle_state["translated"] = translated
+                            subtitle_status.set_text(t("Tradução concluída. Baixe e revise o arquivo."))
+                            download_srt.set_visibility(True)
+                    finally:
+                        subtitle_button.enable()
+
+                with ui.row().classes("items-center gap-2"):
+                    subtitle_button = ui.button(
+                        t("Traduzir SRT"), icon="translate", on_click=translate_srt
+                    ).props("no-caps")
+                    download_srt = ui.button(
+                        t("Baixar SRT traduzido"),
+                        icon="download",
+                        on_click=lambda: ui.download.file(subtitle_state["translated"]),
+                    ).props("outline no-caps")
+                    download_srt.set_visibility(False)
             with ui.card().classes("studio-card w-full"):
                 previous = ui.select(
                     {t["id"]: t["name"] for t in service.transcripts()}, label=t("Abrir transcrição salva")
@@ -285,10 +362,17 @@ def register_local_pages(service, shell, action, audio_upload):
                     {
                         "openai/whisper-small": t("Whisper Small · mais leve"),
                         "openai/whisper-large-v3-turbo": t("Whisper Turbo · mais pesado"),
+                        KOTOBA_WHISPER_JA: t("Kotoba-Whisper v2 · japonês especializado"),
                     },
                     value="openai/whisper-small",
                     label=t("Modelo local"),
                 ).props("outlined")
+
+                def adjust_language_for_asr(event):
+                    if event.value == KOTOBA_WHISPER_JA:
+                        language.set_value("ja")
+
+                model.on_value_change(adjust_language_for_asr)
                 ui.label(
                     t(
                         "Na primeira vez, será necessário baixar os pesos. Nenhum áudio é enviado ao fornecedor do modelo."

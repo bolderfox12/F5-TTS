@@ -1,13 +1,44 @@
-"""Checks for repeated phrases and duplicate dubbing cards."""
+"""Checks for repeated phrases, anomalous durations and duplicate dubbing cards."""
 
 import re
 import unicodedata
 from collections import Counter
 
 
+CJK_CHAR = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+
+
 def normalized_words(text):
     folded = unicodedata.normalize("NFKC", text).casefold()
     return tuple(re.findall(r"[^\W_]+", folded))
+
+
+def spoken_weight(text):
+    """Estimate spoken content length in Latin-equivalent characters (CJK counts higher)."""
+    words = normalized_words(text or "")
+    total = 0.0
+    for word in words:
+        cjk = len(CJK_CHAR.findall(word))
+        total += cjk * 2.5 + (len(word) - cjk)
+    return total
+
+
+def anomalous_duration(row):
+    """Flag stretched or nearly empty timed lines (e.g. 1 hallucinated word spanning 15–20 s)."""
+    start, end = row.get("start"), row.get("end")
+    if start is None or end is None:
+        return False
+    duration = float(end) - float(start)
+    if duration < 4.0:
+        return False
+    weight = spoken_weight(row.get("text", ""))
+    if weight <= 0:
+        return True
+    if weight / duration < 2.2:
+        return True
+    if duration >= 10.0 and weight < 18.0:
+        return True
+    return False
 
 
 def repeated_text(text):
@@ -63,4 +94,7 @@ def transcript_warnings(rows):
             ):
                 warnings[index] = "nearby"
         previous = row
+    for index, row in enumerate(rows):
+        if not warnings[index] and anomalous_duration(row):
+            warnings[index] = "timing"
     return warnings

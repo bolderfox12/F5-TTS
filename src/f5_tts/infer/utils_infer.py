@@ -106,10 +106,18 @@ def load_vocoder(vocoder_name="vocos", is_local=False, local_path="", device=dev
             config_path = f"{local_path}/config.yaml"
             model_path = f"{local_path}/pytorch_model.bin"
         else:
-            print("Download Vocos from huggingface charactr/vocos-mel-24khz")
             repo_id = "charactr/vocos-mel-24khz"
-            config_path = hf_hub_download(repo_id=repo_id, cache_dir=hf_cache_dir, filename="config.yaml")
-            model_path = hf_hub_download(repo_id=repo_id, cache_dir=hf_cache_dir, filename="pytorch_model.bin")
+            try:
+                config_path = hf_hub_download(
+                    repo_id=repo_id, cache_dir=hf_cache_dir, filename="config.yaml", local_files_only=True
+                )
+                model_path = hf_hub_download(
+                    repo_id=repo_id, cache_dir=hf_cache_dir, filename="pytorch_model.bin", local_files_only=True
+                )
+            except Exception:
+                print("Download Vocos from huggingface charactr/vocos-mel-24khz")
+                config_path = hf_hub_download(repo_id=repo_id, cache_dir=hf_cache_dir, filename="config.yaml")
+                model_path = hf_hub_download(repo_id=repo_id, cache_dir=hf_cache_dir, filename="pytorch_model.bin")
         vocoder = Vocos.from_hparams(config_path)
         state_dict = load_checkpoint_weights(model_path, map_location="cpu")
         from vocos.feature_extractors import EncodecFeatures
@@ -157,6 +165,8 @@ asr_pipe = None
 
 
 def initialize_asr_pipeline(device: str = device, dtype=None):
+    if "cuda" in str(device) and torch.cuda.is_available():
+        torch.set_float32_matmul_precision("high")
     if dtype is None:
         dtype = (
             torch.float16
@@ -198,6 +208,8 @@ def load_checkpoint(model, ckpt_path, device: str, dtype=None, use_ema=True):
 
     if is_int8_checkpoint(ckpt_path):
         return load_int8(model.cpu().float(), ckpt_path)
+    if "cuda" in str(device) and torch.cuda.is_available():
+        torch.set_float32_matmul_precision("high")
     if dtype is None:
         dtype = (
             torch.float16
@@ -582,7 +594,8 @@ def infer_batch_process(
             for chunk in infer_single_process_streaming(gen_text, fix_dur, batch_index):
                 yield chunk
     else:
-        with ThreadPoolExecutor() as executor:
+        max_workers = 1 if "cuda" in str(device).lower() else None
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
             futures = [
                 executor.submit(infer_single_process, gt, fd, index)
                 for index, (gt, fd) in enumerate(zip(gen_text_batches, fix_durations))

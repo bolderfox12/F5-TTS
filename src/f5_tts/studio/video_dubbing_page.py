@@ -11,7 +11,12 @@ from uuid import UUID, uuid4
 
 from nicegui import app, ui
 
-from f5_tts.studio import chatterbox_backend as chatterbox, gemini_tts, google_cloud_tts
+from f5_tts.studio import (
+    chatterbox_backend as chatterbox,
+    gemini_tts,
+    google_cloud_tts,
+    qwen3_tts_backend as qwen3_tts,
+)
 from f5_tts.studio.audio_cleanup import audio_cleanup_handoff_url
 from f5_tts.studio.adr_panel import take_panel
 from f5_tts.studio.adr_recorder import ADRRecorder
@@ -27,21 +32,26 @@ from f5_tts.studio.dubbing_review import (
 from f5_tts.studio.dubbing_review_api import register_dubbing_routes
 from f5_tts.studio.dubbing_review_panel import speech_card
 from f5_tts.studio.dubbing_transcript import needs_translation_review, same_timed_line, transcript_warnings
-from f5_tts.studio.local_tools import srt_time
+from f5_tts.studio.local_tools import KOTOBA_WHISPER_JA, srt_time
 from f5_tts.studio.music_library import delete_music, list_music
 from f5_tts.studio.montage_page import send_to_video_editor
-from f5_tts.studio.script_review import shorten_dubbing_line
+from f5_tts.studio.script_review import (
+    ask_about_dubbing_line,
+    shorten_dubbing_line,
+    translate_dubbing_line,
+)
 from f5_tts.studio.video_dubbing import (
     GEMINI_TRANSCRIPTION,
     VIDEO_EXTENSIONS,
     VIDEO_LIMIT,
+    analyze_subtitle_file,
     analyze_video,
     check_vocal_profiles,
-    reanalyze_speakers_whisperx,
+    reanalyze_speakers_sortformer,
     speaker_references,
     translate_dialogue,
 )
-from f5_tts.studio.whisperx_diarization import install as install_whisperx, installed as whisperx_installed
+from f5_tts.studio.sortformer_diarization import install as install_sortformer, installed as sortformer_installed
 
 from f5_tts.studio.video_probe import video_duration
 from f5_tts.studio.video_editor_panel import caption_track, original_player, video_editor
@@ -61,8 +71,12 @@ LANGUAGES = {
 }
 ACTIVITIES = {
     "analyze_video": "Transcrição e separação de vozes",
+    "analyze_subtitle_file": "Importação de legenda para dublagem",
+    "reanalyze_speakers_sortformer": "Identificação de personagens NVIDIA",
     "check_vocal_profiles": "Checagem de perfis vocais",
     "translate_dialogue": "Tradução do roteiro",
+    "translate_dubbing_line": "Tradução de fala isolada",
+    "ask_about_dubbing_line": "Assistente de tradução por fala",
     "shorten_dubbing_line": "Ajuste de duração da fala",
     "fit_preview": "Sincronização das falas",
     "regenerate": "Síntese da fala",
@@ -74,7 +88,7 @@ ACTIVITIES = {
     "choose_take": "Seleção de take",
     "forget_take": "Remoção de take",
     "remove_line": "Remoção de fala suspeita",
-    "install": "Instalação do WhisperX",
+    "install": "Instalação de dependências isoladas",
 }
 
 
@@ -110,12 +124,15 @@ def register_video_dubbing_page(service, shell, studio_action):
         human = initial_human
         take_offsets = {}
         source = None
+        subtitle_state = {"path": None, "name": ""}
+        analysis_mode = {"subtitles": False}
         segments = []
         dubbing_range = None
         analyzed_language = None
         busy = False
         operation_cancel = threading.Event()
         cancel_button = None
+        cancel_button_panel = None
         translation_key = None
         dialogue = []
         original_timeline = None
@@ -129,10 +146,12 @@ def register_video_dubbing_page(service, shell, studio_action):
         source_name = ""
         profile_filter = "all"
         selected_lines = set()
+        line_chats = {}
         last_saved = None
         activity_events = deque(maxlen=1000)
         activity_totals = Counter()
         last_progress_log = None
+        activity_panel_open = {"value": False}
 
         def record_activity(message, **totals):
             activity_events.append((datetime.now().strftime("%H:%M:%S"), message, totals))
@@ -144,7 +163,11 @@ def register_video_dubbing_page(service, shell, studio_action):
             while activity_events:
                 stamp, message, totals = activity_events.popleft()
                 activity_totals.update(totals)
-                activity_log.push(f"[{stamp}] {message}")
+                with activity_log:
+                    ui.label(f"[{stamp}] {message}").style(
+                        "color: #ccfbf1 !important; white-space: pre-wrap; overflow-wrap: anywhere;"
+                    ).classes("w-full font-mono text-sm")
+                activity_scroll.scroll_to(percent=1.0)
             activity_summary.set_text(
                 t(
                     "Nesta aba: {value_0} chamadas de API, {value_1} falhas, {value_2} tokens informados, "
@@ -202,6 +225,8 @@ def register_video_dubbing_page(service, shell, studio_action):
             state = {
                 "source": str(source),
                 "source_name": source_name,
+                "subtitle_path": str(subtitle_state["path"]) if subtitle_state.get("path") else None,
+                "subtitle_name": subtitle_state.get("name", ""),
                 "dubbing_range": list(dubbing_range) if dubbing_range else None,
                 "rows": [
                     {**row, "reference": str(row["reference"])} if row.get("reference") else dict(row)
@@ -212,6 +237,7 @@ def register_video_dubbing_page(service, shell, studio_action):
                 "project": project.draft_state() if project else None,
                 "take_offsets": {str(identifier): offset for identifier, offset in take_offsets.items()},
                 "gemini_cast": {str(speaker): voice for speaker, voice in gemini_cast.items()},
+                "line_chats": line_chats,
                 "settings": {name: control.value for name, control in draft_settings.items()},
             }
             if state != last_saved:
@@ -279,6 +305,8 @@ def register_video_dubbing_page(service, shell, studio_action):
             if not 0 <= start < end <= duration:
                 return
             dubbing_range = (start, end)
+            if original_timeline:
+                original_timeline.set_range(dubbing_range)
             display_dubbing_range()
             record_activity(
                 t("Trecho para dublar: {value_0} – {value_1}", value_0=srt_time(start), value_1=srt_time(end))
@@ -313,9 +341,7 @@ def register_video_dubbing_page(service, shell, studio_action):
 
         def redraw_progress():
             value, message, values = progress_state
-            progress_bar.set_value(value)
             text = t(message, **values)
-            progress_label.set_text(text)
             console_progress_bar.set_value(value)
             if progress_running and not value:
                 console_progress_bar.props("indeterminate")
@@ -323,13 +349,47 @@ def register_video_dubbing_page(service, shell, studio_action):
                 console_progress_bar.props(remove="indeterminate")
             console_progress_label.set_text(f"{round(value * 100)}% · {text}")
 
+        def set_activity_panel_open(value):
+            activity_panel_open["value"] = value
+            activity_panel.set_visibility(value)
+            console_toggle.set_text(t("Recolher console") if value else t("Console de atividades"))
+            ui.run_javascript(
+                f"""(() => {{
+                    const card = getHtmlElement('{activity_card.id}');
+                    if (!card) return;
+                    const key = 'f5-studio-dubbing-console-position';
+                    let saved = null;
+                    try {{ saved = JSON.parse(localStorage.getItem(key) || 'null'); }} catch (_) {{}}
+                    if ({str(value).lower()}) {{
+                        card.dataset.f5PanelOpen = '1';
+                        card.style.minHeight = '12rem';
+                        card.style.height = Number.isFinite(saved?.height)
+                            ? Math.max(192, saved.height) + 'px'
+                            : 'min(28rem, calc(100vh - 1rem))';
+                    }} else {{
+                        if (card.dataset.f5PanelOpen === '1') {{
+                            const size = card.getBoundingClientRect();
+                            const rect = getHtmlElement('{activity_sticky.id}').getBoundingClientRect();
+                            localStorage.setItem(key, JSON.stringify({{left:rect.left, top:rect.top,
+                                width:size.width, height:size.height}}));
+                        }}
+                        card.dataset.f5PanelOpen = '0';
+                        card.style.minHeight = '0';
+                        card.style.height = 'auto';
+                    }}
+                }})()"""
+            )
+
+        def toggle_activity_panel():
+            set_activity_panel_open(not activity_panel_open["value"])
+
         def begin_progress(message):
             nonlocal last_progress_log, progress_running
             last_progress_log = None
             progress_running = True
+            set_activity_panel_open(True)
             update_progress(0, message)
             redraw_progress()
-            progress_corner.set_visibility(True)
             progress_timer.activate()
 
         def end_progress():
@@ -337,7 +397,6 @@ def register_video_dubbing_page(service, shell, studio_action):
             progress_running = False
             redraw_progress()
             progress_timer.deactivate()
-            progress_corner.set_visibility(False)
 
         def switch_mode(value):
             nonlocal human
@@ -351,6 +410,7 @@ def register_video_dubbing_page(service, shell, studio_action):
             human = value
             heading.set_text(t("Dublagem convencional com humanos" if human else "Dublagem por IA"))
             ai_settings.set_visibility(not human)
+            line_ai_provider.set_visibility(not human)
             adr_controls.set_visibility(human)
             auto_speed.set_visibility(not human)
             treat_human.set_visibility(human)
@@ -382,6 +442,27 @@ def register_video_dubbing_page(service, shell, studio_action):
                     if not hasattr(control, "options") or value in control.options:
                         control.set_value(value)
             source, source_name, project = video, state["source_name"], restored
+            subtitle_path = state.get("subtitle_path")
+            if subtitle_path:
+                candidate = Path(subtitle_path).resolve()
+                if candidate.is_relative_to(service.uploads.resolve()) and candidate.is_file():
+                    try:
+                        from f5_tts.studio.video_dubbing import parse_subtitle_file
+
+                        parse_subtitle_file(candidate)
+                    except (OSError, ValueError):
+                        pass
+                    else:
+                        subtitle_state.update(path=candidate, name=state.get("subtitle_name", candidate.name))
+                        subtitle_status.set_text(
+                            t("Legenda carregada: {value_0}", value_0=subtitle_state["name"])
+                        )
+                        analysis_hint.set_text(
+                            t(
+                                "Legenda carregada: “Usar legenda e separar vozes” usa o SRT/VTT; “Transcrever e separar vozes” ignora a legenda e transcreve o áudio."
+                            )
+                        )
+                        subtitle_button.set_enabled(True)
             saved_range = state.get("dubbing_range")
             dubbing_range = tuple(map(float, saved_range)) if saved_range else None
             analyzed_language = state["analyzed_language"]
@@ -389,6 +470,19 @@ def register_video_dubbing_page(service, shell, studio_action):
             dialogue.extend(state["dialogue"])
             take_offsets.update({UUID(identifier): value for identifier, value in state["take_offsets"].items()})
             gemini_cast.update({int(speaker): voice for speaker, voice in state.get("gemini_cast", {}).items()})
+            if isinstance(state.get("line_chats"), dict):
+                line_chats.update(
+                    {
+                        key: [
+                            row for row in rows[-8:]
+                            if isinstance(row, dict)
+                            and row.get("role") in ("user", "assistant")
+                            and isinstance(row.get("text"), str)
+                        ]
+                        for key, rows in state["line_chats"].items()
+                        if isinstance(rows, list)
+                    }
+                )
             if project:
                 projects[project.id] = project
             last_saved = state
@@ -457,6 +551,7 @@ def register_video_dubbing_page(service, shell, studio_action):
                         record_activity(t("Vídeo recebido e pronto para transcrição."))
                         source = path
                         source_name = event.file.name
+                        origin.set_value("ja" if input_model.value == KOTOBA_WHISPER_JA else "auto")
                         dubbing_range = None
                         project = None
                         previews.clear()
@@ -464,6 +559,7 @@ def register_video_dubbing_page(service, shell, studio_action):
                         take_offsets.clear()
                         segments.clear()
                         dialogue.clear()
+                        line_chats.clear()
                         update_speakers.set_value(False)
                         update_speakers.set_visibility(False)
                         review.refresh()
@@ -476,6 +572,8 @@ def register_video_dubbing_page(service, shell, studio_action):
                         add_line_button.set_enabled(source is not None)
                         guide_button.set_enabled(source is not None)
                         analyze.set_enabled(source is not None)
+                        subtitle_uploader.set_enabled(source is not None)
+                        subtitle_button.set_enabled(source is not None and subtitle_state.get("path") is not None)
                         uploader.reset()
                         save_draft()
 
@@ -493,66 +591,132 @@ def register_video_dubbing_page(service, shell, studio_action):
                     .classes("w-full")
                 )
 
+                async def receive_subtitle(event):
+                    if busy or active_page is not page:
+                        return
+                    suffix = Path(event.file.name).suffix.lower()
+                    if suffix not in {".srt", ".vtt"} or event.file.size() > 15_000_000:
+                        ui.notify(t("Envie uma legenda SRT ou VTT de até 15 MB."), type="warning")
+                        subtitle_uploader.reset()
+                        return
+                    path = service.uploads / (uuid4().hex + suffix)
+                    try:
+                        await event.file.save(path)
+                        from f5_tts.studio.video_dubbing import parse_subtitle_file
+
+                        parse_subtitle_file(path)
+                    except Exception as error:
+                        path.unlink(missing_ok=True)
+                        record_activity(f"{t('Falha ao importar legenda')} ({type(error).__name__})")
+                        ui.notify(t(_safe_error_detail(error)), type="negative")
+                        subtitle_uploader.reset()
+                        return
+                    old_path = subtitle_state.get("path")
+                    if old_path:
+                        Path(old_path).unlink(missing_ok=True)
+                    subtitle_state.update(path=path, name=event.file.name)
+                    subtitle_status.set_text(t("Legenda carregada: {value_0}", value_0=event.file.name))
+                    subtitle_button.set_enabled(not busy and source is not None)
+                    analysis_hint.set_text(
+                        t(
+                            "Legenda carregada: “Usar legenda e separar vozes” usa o SRT/VTT; “Transcrever e separar vozes” ignora a legenda e transcreve o áudio."
+                        )
+                    )
+                    save_draft()
+                    record_activity(t("Legenda carregada e validada."))
+
+                with ui.column().classes("w-full gap-1"):
+                    ui.label(t("Importar legenda para dublagem")).classes("text-lg font-semibold")
+                    ui.label(
+                        t("Envie um arquivo SRT ou VTT. Você pode carregá-lo antes ou depois do vídeo.")
+                    ).classes("studio-muted")
+                    with ui.row().classes("w-full items-center"):
+                        subtitle_uploader = ui.upload(
+                            label=t("Enviar legenda SRT/VTT"),
+                            auto_upload=True,
+                            max_file_size=15_000_000,
+                            max_files=1,
+                            on_upload=receive_subtitle,
+                        ).props('accept=".srt,.vtt"').classes("w-full max-w-md")
+                    subtitle_status = ui.label("").classes("studio-muted")
+
                 with ui.row().classes("w-full"):
-                    origin = ui.select(LANGUAGES, value="pt", label=t("Idioma original")).props("outlined")
+                    origin = ui.select(
+                        {"auto": t("Detectar automaticamente pelo vídeo"), **LANGUAGES},
+                        value="auto",
+                        label=t("Idioma original"),
+                    ).props("outlined")
                     input_model = ui.select(
                         {
                             "openai/whisper-small": t("Whisper Small · mais leve"),
                             "openai/whisper-large-v3-turbo": t("Whisper Turbo · mais pesado"),
+                            KOTOBA_WHISPER_JA: t("Kotoba-Whisper v2 · japonês especializado"),
                             GEMINI_TRANSCRIPTION: t("Gemini · transcrição e personagens"),
                         },
                         value="openai/whisper-small",
                         label=t("Modelo de transcrição"),
                     ).props("outlined")
 
-                use_whisperx = ui.checkbox(t("Usar diarização WhisperX + pyannote"))
-                use_whisperx.set_visibility(False)
-                ui.label(t("Desmarcado, o Studio continua usando o método de identificação atual.")).classes("studio-muted").bind_visibility_from(use_whisperx, "value", lambda value: not value)
-                hf_token = ui.input(t("Token Hugging Face (opcional se já estiver salvo localmente)"), password=True,
+                    def adjust_language_for_asr(event):
+                        japanese_model = event.value == KOTOBA_WHISPER_JA
+                        if japanese_model:
+                            origin.set_value("ja")
+                        origin.set_enabled(not busy and not japanese_model)
+                        japanese_model_note.set_visibility(japanese_model)
+
+                    input_model.on_value_change(adjust_language_for_asr)
+                    japanese_model_note = ui.label(
+                        t("Kotoba-Whisper é especializado em japonês; o idioma de origem é definido automaticamente.")
+                    ).classes("studio-muted")
+                    japanese_model_note.set_visibility(False)
+                ui.label(
+                    t("Com Whisper ou Gemini, o idioma é detectado durante a transcrição. Você pode escolher outro idioma manualmente.")
+                ).classes("studio-muted")
+
+                use_sortformer = ui.checkbox(
+                    t("Identificar personagens com NVIDIA Sortformer (até 4 vozes)"),
+                    value=sortformer_installed(service.home),
+                )
+                ui.label(
+                    t(
+                        "Usa diarização NVIDIA local para até 4 vozes. A instalação do NeMo e o primeiro download do modelo são grandes. Não exige aprovação dos modelos pyannote; pode usar um token Hugging Face de leitura para baixar o modelo. A identificação atual continua disponível como alternativa."
+                    )
+                ).classes("studio-muted")
+                hf_token = ui.input(t("Token Hugging Face (para baixar o modelo NVIDIA, se solicitado)"), password=True,
                                     password_toggle_button=True).props("outlined autocomplete=off").classes("w-full max-w-md")
                 hf_token.set_visibility(False)
-                whisperx_terms = ui.label(t("No Hugging Face, aceite os termos dos modelos pyannote/speaker-diarization-community-1 e pyannote/segmentation-3.0. O token é usado somente nesta execução e não é salvo no projeto.")).classes("studio-muted")
-                whisperx_terms.set_visibility(False)
-                with ui.row().classes("gap-3") as whisperx_links:
-                    ui.link("Modelo de diarização", "https://huggingface.co/pyannote/speaker-diarization-community-1", new_tab=True)
-                    ui.link("Modelo de segmentação", "https://huggingface.co/pyannote/segmentation-3.0", new_tab=True)
-                whisperx_links.set_visibility(False)
-                install_whisperx_button = ui.button(t("Instalar WhisperX + pyannote"), icon="download")
-                install_whisperx_button.set_visibility(False)
+                ui.link("Modelo NVIDIA Sortformer", "https://huggingface.co/nvidia/diar_streaming_sortformer_4spk-v2.1", new_tab=True)
+                install_sortformer_button = ui.button(t("Instalar dependências NVIDIA NeMo"), icon="download")
+                install_sortformer_button.set_visibility(False)
 
-                def show_whisperx_options(event=None):
-                    active = bool(use_whisperx.value)
-                    use_whisperx.set_visibility(input_model.value != GEMINI_TRANSCRIPTION)
-                    active = active and input_model.value != GEMINI_TRANSCRIPTION
+                def show_sortformer_options(event=None):
+                    active = bool(use_sortformer.value)
                     hf_token.set_visibility(active)
-                    whisperx_terms.set_visibility(active)
-                    whisperx_links.set_visibility(active)
-                    install_whisperx_button.set_visibility(active and not whisperx_installed(service.home))
+                    install_sortformer_button.set_visibility(active and not sortformer_installed(service.home))
 
-                use_whisperx.on_value_change(show_whisperx_options)
-                input_model.on_value_change(show_whisperx_options)
-                show_whisperx_options()
+                use_sortformer.on_value_change(show_sortformer_options)
+                show_sortformer_options()
 
-                async def setup_whisperx():
+                async def setup_sortformer():
                     if busy:
                         return
                     set_busy(True)
-                    begin_progress("Preparando WhisperX em ambiente isolado…")
+                    begin_progress("Preparando NVIDIA Sortformer em ambiente isolado…")
                     try:
                         result = await action(
-                            install_whisperx,
+                            install_sortformer,
                             service.home,
                             report=lambda message: update_progress(0, message),
                             cancel_event=operation_cancel,
                         )
                         if result:
-                            ui.notify(t("WhisperX instalado no ambiente isolado."), type="positive")
-                            install_whisperx_button.set_visibility(False)
+                            ui.notify(t("NVIDIA Sortformer instalado no ambiente isolado."), type="positive")
+                            install_sortformer_button.set_visibility(False)
                     finally:
                         end_progress()
                         set_busy(False)
 
-                install_whisperx_button.on_click(setup_whisperx)
+                install_sortformer_button.on_click(setup_sortformer)
 
                 ui.label(t("Ao transcrever com Gemini, o áudio extraído do vídeo é enviado ao Google.")).classes(
                     "studio-muted"
@@ -577,14 +741,19 @@ def register_video_dubbing_page(service, shell, studio_action):
                     if cancel_button is not None:
                         cancel_button.set_visibility(value)
                         cancel_button.set_enabled(value)
+                    if cancel_button_panel is not None:
+                        cancel_button_panel.set_visibility(value)
+                        cancel_button_panel.set_enabled(value)
                     uploader.set_enabled(not value and source is None)
+                    subtitle_uploader.set_enabled(not value)
+                    subtitle_button.set_enabled(not value and source is not None and subtitle_state.get("path") is not None)
                     save_button.set_enabled(not value and source is not None)
                     new_button.set_enabled(not value and source is not None)
-                    origin.set_enabled(not value)
+                    origin.set_enabled(not value and input_model.value != KOTOBA_WHISPER_JA)
                     input_model.set_enabled(not value)
-                    use_whisperx.set_enabled(not value)
+                    use_sortformer.set_enabled(not value)
                     hf_token.set_enabled(not value)
-                    install_whisperx_button.set_enabled(not value)
+                    install_sortformer_button.set_enabled(not value)
                     expected_voices.set_enabled(not value)
                     separate_vocals.set_enabled(not value)
                     recover_missing.set_enabled(not value)
@@ -594,8 +763,11 @@ def register_video_dubbing_page(service, shell, studio_action):
                     analyze.set_enabled(not value and source is not None)
                     destination.set_enabled(not value)
                     translation_provider.set_enabled(not value)
+                    line_ai_provider.set_enabled(not value)
                     sync_translation.set_enabled(not value)
                     output_model.set_enabled(not value)
+                    qwen_x_vector_only.set_enabled(not value)
+                    install_qwen_button.set_enabled(not value)
                     add_line_button.set_enabled(not value and source is not None)
                     guide_button.set_enabled(not value and source is not None)
                     for button in mode_buttons:
@@ -625,36 +797,53 @@ def register_video_dubbing_page(service, shell, studio_action):
                     operation_cancel.set()
                     if cancel_button is not None:
                         cancel_button.set_enabled(False)
+                    if cancel_button_panel is not None:
+                        cancel_button_panel.set_enabled(False)
                     record_activity(t("Cancelamento solicitado; encerrando o processo em andamento…"))
                     status.set_text(t("Cancelando o processo atual…"))
 
-                async def transcribe():
+                async def transcribe(*, subtitle_path=None):
                     nonlocal analyzed_language, project
                     if busy or source is None:
                         return
-                    if not rebuild_lines.value and any(row["start"] is None or row["end"] is None for row in segments):
+                    if subtitle_path is None and not rebuild_lines.value and any(
+                        row["start"] is None or row["end"] is None for row in segments
+                    ):
                         return ui.notify(
                             t("Preencha os tempos das falas antes de atualizar a transcrição."), type="warning"
                         )
                     source_language = origin.value
+                    if subtitle_path and source_language == "auto":
+                        return ui.notify(
+                            t("Para usar uma legenda, selecione manualmente o idioma original; a detecção automática é feita ao transcrever o áudio."),
+                            type="warning",
+                        )
                     count = expected_voices.value
                     if count is not None and (count < 1 or int(count) != count):
                         return ui.notify(
                             t("Informe um número inteiro de vozes ou deixe a quantidade em branco."), type="warning"
                         )
-                    status.set_text(t("Transcrevendo e identificando as vozes…"))
-                    begin_progress("Transcrevendo e identificando as vozes…")
+                    start_message = (
+                        "Usando os tempos da legenda e analisando as vozes…"
+                        if subtitle_path
+                        else "Detectando o idioma e transcrevendo…"
+                        if source_language == "auto"
+                        else "Transcrevendo e identificando as vozes…"
+                    )
+                    status.set_text(t(start_message))
+                    begin_progress(start_message)
                     set_busy(True)
                     try:
+                        found = None
                         if (
                             project is not None
+                            and subtitle_path is None
                             and update_speakers.value
-                            and use_whisperx.value
+                            and use_sortformer.value
                             and not rebuild_lines.value
-                            and input_model.value != GEMINI_TRANSCRIPTION
                         ):
                             updates = await action(
-                                reanalyze_speakers_whisperx,
+                                reanalyze_speakers_sortformer,
                                 service,
                                 source,
                                 segments,
@@ -687,25 +876,49 @@ def register_video_dubbing_page(service, shell, studio_action):
                                 save_draft()
                                 review.refresh()
                                 ui.notify(t("Personagens atualizados. Texto, tradução, tempos e ajustes manuais foram preservados."), type="positive")
+                            if updates is not None:
+                                update_progress(1, "Análise de personagens concluída.")
                             update_speakers.set_value(False)
                             return
-                        found = await action(
-                            analyze_video,
-                            service,
-                            source,
-                            source_language,
-                            input_model.value,
-                            gemini_key=gemini_key.value if input_model.value == GEMINI_TRANSCRIPTION else "",
-                            on_progress=update_progress,
-                            recover_missing=recover_missing.value,
-                            speaker_count=int(count) if count is not None else None,
-                            separate_vocals=separate_vocals.value,
-                            time_range=dubbing_range,
-                            use_whisperx=use_whisperx.value and input_model.value != GEMINI_TRANSCRIPTION,
-                            hf_token=hf_token.value,
-                            cancel_event=operation_cancel,
-                        )
+                        if subtitle_path:
+                            found = await action(
+                                analyze_subtitle_file,
+                                service,
+                                source,
+                                subtitle_path,
+                                speaker_count=int(count) if count is not None else None,
+                                separate_vocals=separate_vocals.value,
+                                use_sortformer=use_sortformer.value,
+                                hf_token=hf_token.value,
+                                time_range=dubbing_range,
+                                on_progress=update_progress,
+                                cancel_event=operation_cancel,
+                            )
+                        else:
+                            analysis_result = await action(
+                                analyze_video,
+                                service,
+                                source,
+                                source_language,
+                                input_model.value,
+                                gemini_key=gemini_key.value if input_model.value == GEMINI_TRANSCRIPTION else "",
+                                on_progress=update_progress,
+                                recover_missing=recover_missing.value,
+                                speaker_count=int(count) if count is not None else None,
+                                separate_vocals=separate_vocals.value,
+                                time_range=dubbing_range,
+                                use_sortformer=use_sortformer.value,
+                                hf_token=hf_token.value,
+                                cancel_event=operation_cancel,
+                                return_language=True,
+                            )
+                            if analysis_result:
+                                found, source_language = analysis_result
+                                origin.set_value(source_language)
                         if not found:
+                            message = "A análise terminou sem retornar falas. Confira o áudio, o idioma e o log de atividades."
+                            record_activity(t(message))
+                            ui.notify(t(message), type="warning")
                             return
                         duration = project.duration if project else await action(video_duration, source)
                         if duration is None:
@@ -801,6 +1014,12 @@ def register_video_dubbing_page(service, shell, studio_action):
                         analyzed_language = source_language
                         if original_timeline:
                             original_timeline.set_tracks(original=[caption_track(t("Transcrição original"), segments)])
+                        update_progress(
+                            1,
+                            "Legenda analisada; falas prontas para tradução."
+                            if subtitle_path
+                            else "Transcrição concluída; falas prontas para tradução.",
+                        )
                     finally:
                         end_progress()
                         status.set_text("")
@@ -809,8 +1028,25 @@ def register_video_dubbing_page(service, shell, studio_action):
                 def open_analysis():
                     if busy or source is None:
                         return
+                    analysis_mode["subtitles"] = False
+                    subtitle_note.set_visibility(False)
                     rebuild_lines.set_value(False)
                     rebuild_lines.set_visibility(bool(project and segments and not any(project.takes.values())))
+                    speaker_dialog.open()
+
+                def open_subtitle_analysis():
+                    if busy or source is None or subtitle_state.get("path") is None:
+                        return
+                    if project and any(project.takes.values()):
+                        ui.notify(
+                            t("Esta dublagem já tem áudios gerados. Salve e use “Nova dublagem” para importar a legenda sem perder esses áudios."),
+                            type="warning",
+                        )
+                        return
+                    analysis_mode["subtitles"] = True
+                    subtitle_note.set_visibility(True)
+                    rebuild_lines.set_value(bool(project and segments))
+                    rebuild_lines.set_visibility(bool(project and segments))
                     speaker_dialog.open()
 
                 async def start_analysis(automatic=False):
@@ -820,10 +1056,16 @@ def register_video_dubbing_page(service, shell, studio_action):
                         ui.notify(t("Informe uma quantidade inteira de personagens."), type="warning")
                         return
                     speaker_dialog.close()
-                    await transcribe()
+                    subtitle_path = subtitle_state.get("path") if analysis_mode["subtitles"] else None
+                    analysis_mode["subtitles"] = False
+                    await transcribe(subtitle_path=subtitle_path)
 
                 with ui.dialog() as speaker_dialog, ui.card().classes("studio-card w-full max-w-md"):
                     ui.label(t("Quantos personagens falam nesta cena?")).classes("text-lg font-semibold")
+                    subtitle_note = ui.label(
+                        t("A legenda define o texto e os tempos; o áudio será usado somente para identificar as vozes.")
+                    ).classes("studio-muted")
+                    subtitle_note.set_visibility(False)
                     expected_voices = ui.number(t("Quantidade de personagens"), min=1, step=1).props("outlined")
                     rebuild_lines = ui.checkbox(
                         t("Recriar em falas curtas. Os trechos divididos precisam de nova tradução.")
@@ -841,7 +1083,17 @@ def register_video_dubbing_page(service, shell, studio_action):
                 ).bind_visibility_from(separate_vocals, "value")
                 update_speakers = ui.checkbox(t("Atualizar personagens das falas existentes"))
                 update_speakers.set_visibility(False)
-                analyze = ui.button(t("Transcrever e separar vozes"), icon="subtitles", on_click=open_analysis)
+                with ui.row().classes("w-full items-center gap-2"):
+                    analyze = ui.button(t("Transcrever e separar vozes"), icon="subtitles", on_click=open_analysis)
+                    subtitle_button = ui.button(
+                        t("Usar legenda e separar vozes"),
+                        icon="description",
+                        on_click=lambda: open_subtitle_analysis(),
+                    ).props("outline no-caps")
+                    subtitle_button.disable()
+                analysis_hint = ui.label(
+                    t("Sem legenda: transcreva pelo áudio. Para usar um roteiro existente, envie um arquivo SRT/VTT.")
+                ).classes("studio-muted")
                 analyze.disable()
                 status = ui.label("").classes("studio-muted")
                 with ui.row().classes("w-full items-center gap-3"):
@@ -849,6 +1101,9 @@ def register_video_dubbing_page(service, shell, studio_action):
                     ui.button(t("Usar vídeo inteiro"), icon="restart_alt", on_click=dub_full_video).props(
                         "flat no-caps"
                     )
+                ui.label(
+                    t("Para escolher só uma parte, arraste na faixa “Trecho para dublar” da linha do tempo abaixo do vídeo.")
+                ).classes("studio-muted")
 
             source_preview = ui.card().classes("studio-card w-full")
             source_preview.set_visibility(False)
@@ -933,9 +1188,62 @@ def register_video_dubbing_page(service, shell, studio_action):
                         value=chatterbox.MODEL_ID,
                         label=t("Modelo de dublagem"),
                     ).props("outlined")
+                line_ai_provider = ui.select(
+                    {"gemini": "Gemini", "openai": "GPT (OpenAI)"},
+                    value="gemini",
+                    label=t("Assistente para tradução de uma fala"),
+                ).props("outlined").classes("w-72")
+                line_ai_provider.set_visibility(not human)
+                ui.label(
+                    t("O texto da fala e a pergunta são enviados ao provedor escolhido. Use as chaves salvas no Console de IA.")
+                ).classes("studio-muted text-sm")
                 ui.label(t("Gemini TTS envia a fala traduzida e a direção de voz ao Google.")).classes(
                     "studio-muted"
                 ).bind_visibility_from(output_model, "value", lambda value: value == gemini_tts.MODEL_ID)
+                with (
+                    ui.column()
+                    .classes("w-full gap-1")
+                    .bind_visibility_from(output_model, "value", lambda value: value in qwen3_tts.MODEL_IDS)
+                ):
+                    qwen_x_vector_only = ui.checkbox(
+                        t("Clonar só o timbre (evita sotaque do áudio original no Qwen3-TTS)"),
+                        value=True,
+                    )
+                    ui.label(
+                        t(
+                            "Qwen3-TTS Base roda localmente usando o áudio de referência de cada personagem. "
+                            "0.6B consome ~6–8 GB de VRAM; 1.7B exige ~12 GB."
+                        )
+                    ).classes("studio-muted text-sm")
+                    install_qwen_button = ui.button(t("Instalar ambiente Qwen3-TTS"), icon="download").props("outline no-caps")
+
+                    def show_qwen_install_button(event=None):
+                        install_qwen_button.set_visibility(
+                            output_model.value in qwen3_tts.MODEL_IDS and not qwen3_tts.installed(service.home)
+                        )
+
+                    async def setup_qwen3_tts():
+                        if busy:
+                            return
+                        set_busy(True)
+                        begin_progress("Preparando Qwen3-TTS em ambiente isolado…")
+                        try:
+                            installed_py = await action(
+                                qwen3_tts.install,
+                                service.home,
+                                report=lambda message: update_progress(0, message),
+                                cancel_event=operation_cancel,
+                            )
+                            if installed_py:
+                                ui.notify(t("Qwen3-TTS instalado no ambiente isolado."), type="positive")
+                                show_qwen_install_button()
+                        finally:
+                            end_progress()
+                            set_busy(False)
+
+                    install_qwen_button.on_click(setup_qwen3_tts)
+                    output_model.on_value_change(show_qwen_install_button)
+                    show_qwen_install_button()
                 with (
                     ui.row()
                     .classes("w-full items-center")
@@ -1041,12 +1349,14 @@ def register_video_dubbing_page(service, shell, studio_action):
                     gemini_options.set_visibility(
                         input_model.value == GEMINI_TRANSCRIPTION
                         or translation_provider.value == "gemini"
+                        or line_ai_provider.value == "gemini"
                         or output_model.value == gemini_tts.MODEL_ID
                         or auto_fit.value
                     )
 
                 input_model.on_value_change(show_gemini_key)
                 translation_provider.on_value_change(show_gemini_key)
+                line_ai_provider.on_value_change(show_gemini_key)
                 output_model.on_value_change(show_gemini_key)
 
                 treat_audio = ui.switch(t("Tratar o áudio da dublagem"), value=True)
@@ -1230,6 +1540,15 @@ def register_video_dubbing_page(service, shell, studio_action):
                         ui.label(t("Falas já geradas ficam salvas e serão reutilizadas após uma falha ou ao reabrir o rascunho.")).classes("studio-muted")
                     speakers = sorted({row["speaker"] for row in segments})
                     transcript_issues = transcript_warnings(segments)
+                    timing_warnings = sum(1 for issue in transcript_issues if issue == "timing")
+                    if timing_warnings:
+                        ui.badge(
+                            t(
+                                "{value_0} fala(s) com duração suspeita · revise áudio e tempos antes de traduzir.",
+                                value_0=timing_warnings,
+                            ),
+                            color="deep-orange-9",
+                        )
                     options = {speaker: t("Personagem {value_0}", value_0=speaker) for speaker in speakers}
                     options[max(speakers) + 1] = t("Novo personagem")
                     with ui.row().classes("w-full items-center gap-2"):
@@ -1289,6 +1608,9 @@ def register_video_dubbing_page(service, shell, studio_action):
                             elif field == "gemini_style":
                                 item["gemini_style"] = value or ""
                                 clear_result()
+                            elif field == "speaking_rate":
+                                item["speaking_rate"] = float(value)
+                                clear_result()
                             elif field == "confirm_repetition":
                                 item["approved_repetition"] = [
                                     dialogue[i].strip(),
@@ -1304,7 +1626,7 @@ def register_video_dubbing_page(service, shell, studio_action):
                                         segment["vocal_profile_manual"] = True
                                         project.attach_reference(segment_id, segment)
                                 review.refresh()
-                            if field in ("translated", "gemini_style") and key in cloud_cards:
+                            if field in ("translated", "gemini_style", "speaking_rate") and key in cloud_cards:
                                 _, issue, update = cloud_cards[key]
                                 update(*cloud_audio(key, i, issue))
                             save_draft()
@@ -1383,6 +1705,16 @@ def register_video_dubbing_page(service, shell, studio_action):
                             suggestions=proposal[1] if proposal and proposal[0] == basis else (),
                             apply=apply_shorter,
                             gemini_style=row.get("gemini_style", "") if not human and using_gemini_tts else None,
+                            speaking_rate=(
+                                row.get("speaking_rate", 1.0)
+                                if output_model.value == google_cloud_tts.MODEL_ID
+                                else None
+                            ),
+                            translate_line=(lambda i=index: translate_one_line(i)) if not human else None,
+                            ask_about_line=(
+                                lambda question, history, i=index: ask_about_line(i, question, history)
+                            ) if not human else None,
+                            chat_history=line_chats.setdefault(str(identifier), []) if not human else None,
                             synthesis_state=synthesis_state,
                             transcript_issue=transcript_issues[index],
                             remove=remove if transcript_issues[index] and not project.takes.get(identifier) else None,
@@ -1403,6 +1735,11 @@ def register_video_dubbing_page(service, shell, studio_action):
                             "model": output_model.value,
                             "gemini_voice": gemini_cast.get(row["speaker"], gemini_tts.default_voice(row["speaker"])),
                             "gemini_style": row.get("gemini_style", ""),
+                            **(
+                                {"speaking_rate": row.get("speaking_rate", 1.0)}
+                                if output_model.value == google_cloud_tts.MODEL_ID
+                                else {}
+                            ),
                         }
                     reference = speaker_references([item for item in segments if item.get("reference")]).get(
                         row["speaker"]
@@ -1421,6 +1758,11 @@ def register_video_dubbing_page(service, shell, studio_action):
                         "language": destination.value,
                         "model": output_model.value,
                         "reference_id": selected,
+                        **(
+                            {"qwen_x_vector_only": bool(qwen_x_vector_only.value)}
+                            if output_model.value in qwen3_tts.MODEL_IDS
+                            else {}
+                        ),
                     }
 
                 def requested_lines(*, skip_repetitions=False):
@@ -1537,7 +1879,7 @@ def register_video_dubbing_page(service, shell, studio_action):
                         request = VoiceRequest(**payload)
                     except ValueError as error:
                         return ui.notify(t(str(error)), type="warning")
-                    begin_progress("Regerando a fala…")
+                    begin_progress("Gerando áudio desta fala…")
                     set_busy(True)
                     try:
                         generated = await action(
@@ -1550,9 +1892,13 @@ def register_video_dubbing_page(service, shell, studio_action):
                         )
                         if generated:
                             previews[identifier] = (payload, generated)
+                            clear_result()
+                            ui.notify(t("Áudio desta fala gerado."), type="positive")
                     finally:
                         end_progress()
                         set_busy(False)
+                    if generated:
+                        review.refresh()
 
                 async def prepare():
                     if busy:
@@ -1621,6 +1967,81 @@ def register_video_dubbing_page(service, shell, studio_action):
                         end_progress()
                         render_status.set_text("")
                         set_busy(False)
+
+                def neighboring_lines(index):
+                    return [
+                        segments[position]["text"]
+                        for position in (index - 1, index + 1)
+                        if 0 <= position < len(segments)
+                    ]
+
+                async def translate_one_line(index):
+                    if busy or not segments:
+                        return None
+                    if origin.value != analyzed_language:
+                        ui.notify(t("Transcreva novamente após alterar o idioma original."), type="warning")
+                        return None
+                    provider = line_ai_provider.value
+                    set_busy(True)
+                    begin_progress("Traduzindo somente esta fala…")
+                    try:
+                        translated = await action(
+                            translate_dubbing_line,
+                            service,
+                            segments[index]["text"],
+                            origin.value,
+                            destination.value,
+                            provider,
+                            neighboring_lines(index),
+                            gemini_key.value if provider == "gemini" else "",
+                            available_seconds=segments[index]["end"] - segments[index]["start"],
+                        )
+                        if translated:
+                            dialogue[index] = translated
+                            clear_result()
+                            update_progress(1, "Fala traduzida.")
+                    finally:
+                        end_progress()
+                        set_busy(False)
+                    if translated:
+                        save_draft()
+                        review.refresh()
+                        return translated
+                    return None
+
+                async def ask_about_line(index, question, history):
+                    if busy or not segments:
+                        return None
+                    provider = line_ai_provider.value
+                    set_busy(True)
+                    begin_progress("Consultando o assistente sobre esta fala…")
+                    answer = None
+                    try:
+                        answer = await action(
+                            ask_about_dubbing_line,
+                            service,
+                            question,
+                            segments[index]["text"],
+                            dialogue[index],
+                            origin.value,
+                            destination.value,
+                            provider,
+                            neighboring_lines(index),
+                            history,
+                            gemini_key.value if provider == "gemini" else "",
+                        )
+                        if answer:
+                            history.extend(
+                                ({"role": "user", "text": question}, {"role": "assistant", "text": answer})
+                            )
+                            del history[:-8]
+                            update_progress(1, "Resposta recebida.")
+                    finally:
+                        end_progress()
+                        set_busy(False)
+                    if answer:
+                        save_draft()
+                    return answer
 
                 def mix_request():
                     return ExportRequest(
@@ -1799,6 +2220,7 @@ def register_video_dubbing_page(service, shell, studio_action):
                 review()
                 destination.on_value_change(lambda: review.refresh())
                 output_model.on_value_change(lambda: review.refresh())
+                qwen_x_vector_only.on_value_change(lambda: review.refresh())
                 with ui.card().classes("studio-card w-full") as mix:
                     ui.label(t("Mixagem e exportação")).classes("text-lg font-semibold")
                     has_demucs = bool(demucs_command(service))
@@ -1859,42 +2281,136 @@ def register_video_dubbing_page(service, shell, studio_action):
                 render_status = ui.label("").classes("studio-muted")
                 result = ui.column().classes("w-full")
 
-            with ui.card().classes("studio-card w-full gap-3"):
-                with ui.row().classes("w-full items-center justify-between"):
-                    ui.label(t("Console de atividades")).classes("text-lg font-semibold")
-                    with ui.row().classes("items-center gap-2"):
+            with ui.page_sticky(position="bottom-right", x_offset=16, y_offset=16) as activity_sticky:
+                with ui.card().classes("studio-card w-96 max-w-[calc(100vw-2rem)] gap-2 shadow-lg") as activity_card:
+                    activity_card.style(
+                        "resize: both; overflow: hidden; min-width: 20rem; min-height: 0; "
+                        "width: min(24rem, calc(100vw - 1rem)); height: auto; "
+                        "max-width: calc(100vw - 1rem); max-height: calc(100vh - 1rem); "
+                        "display: flex; flex-direction: column;"
+                    )
+                    with ui.row().classes("w-full items-center justify-between gap-2"):
+                        move_console = ui.button(icon="drag_indicator").props("flat round dense").tooltip(
+                            t("Arraste para mover o console")
+                        )
+                        console_toggle = ui.button(
+                            t("Console de atividades"), icon="terminal", on_click=toggle_activity_panel
+                        ).props("flat no-caps")
+                        console_progress_label = ui.label(t("Aguardando atividade.")).classes(
+                            "font-medium text-xs flex-1"
+                        )
                         cancel_button = ui.button(
-                            t("Encerrar processo"), icon="stop_circle", on_click=lambda: cancel_operation()
-                        ).props("outline no-caps color=negative")
+                            icon="stop_circle", on_click=lambda: cancel_operation()
+                        ).props("round flat color=negative").tooltip(t("Encerrar processo"))
                         cancel_button.set_visibility(False)
-                        ui.button(t("Limpar log"), icon="delete_sweep", on_click=clear_activity).props("flat no-caps")
-                console_progress_label = ui.label(t("Aguardando atividade.")).classes("font-medium")
-                console_progress_bar = ui.linear_progress(value=0).classes("w-full")
-                activity_summary = ui.label().classes("studio-muted")
-                activity_log = ui.log(max_lines=300).classes(
-                    "w-full h-64 rounded-lg bg-slate-950 p-3 text-teal-100 font-mono text-sm"
+                    console_progress_bar = ui.linear_progress(value=0).classes("w-full")
+                    with ui.column().classes("w-full gap-2 min-h-0 overflow-hidden") as activity_panel:
+                        activity_panel.style("flex: 1 1 auto;")
+                        with ui.row().classes("w-full items-center justify-between"):
+                            ui.label(t("Detalhes da atividade")).classes("font-semibold")
+                            with ui.row().classes("items-center gap-1"):
+                                cancel_button_panel = ui.button(
+                                    t("Encerrar processo"), icon="stop_circle", on_click=cancel_operation
+                                ).props("outline no-caps color=negative")
+                                cancel_button_panel.set_visibility(False)
+                                ui.button(t("Limpar log"), icon="delete_sweep", on_click=clear_activity).props(
+                                    "flat no-caps"
+                                )
+                        activity_summary = ui.label().classes("studio-muted")
+                        with ui.scroll_area().classes("w-full h-64 rounded-lg p-3 font-mono text-sm") as activity_scroll:
+                            activity_scroll.style(
+                                "background: #020617; color: #ccfbf1; border: 1px solid #334155; "
+                                "scrollbar-gutter: stable;"
+                            )
+                            activity_log = ui.column().classes("w-full gap-1")
+                    activity_panel.set_visibility(False)
+            def enable_console_drag():
+                ui.run_javascript(
+                    f"""(() => {{
+                        const root = getHtmlElement('{activity_sticky.id}');
+                        const handle = getHtmlElement('{move_console.id}');
+                        const card = getHtmlElement('{activity_card.id}');
+                        if (!root || !handle || !card || root.dataset.f5DragReady) return;
+                        root.dataset.f5DragReady = '1';
+                        root.style.setProperty('position', 'fixed', 'important');
+                        root.style.setProperty('right', 'auto', 'important');
+                        root.style.setProperty('bottom', 'auto', 'important');
+                        root.style.setProperty('transform', 'none', 'important');
+                        root.style.zIndex = '5000';
+                        handle.style.cursor = 'move';
+                        handle.style.touchAction = 'none';
+                        const storageKey = 'f5-studio-dubbing-console-position';
+                        const clamp = (value, limit) => Math.max(8, Math.min(value, Math.max(8, limit - 8)));
+                        const persistLayout = (left, top) => {{
+                            const size = card.getBoundingClientRect();
+                            let previous = null;
+                            try {{ previous = JSON.parse(localStorage.getItem(storageKey) || 'null'); }} catch (_) {{}}
+                            const height = card.dataset.f5PanelOpen === '1' ? size.height : previous?.height;
+                            localStorage.setItem(storageKey, JSON.stringify({{left, top, width:size.width, height}}));
+                        }};
+                        const place = (left, top, persist = false) => {{
+                            const rect = root.getBoundingClientRect();
+                            left = clamp(left, window.innerWidth - rect.width);
+                            top = clamp(top, window.innerHeight - rect.height);
+                            root.style.setProperty('left', left + 'px', 'important');
+                            root.style.setProperty('top', top + 'px', 'important');
+                            if (persist) persistLayout(left, top);
+                        }};
+                        let saved = null;
+                        try {{ saved = JSON.parse(localStorage.getItem(storageKey) || 'null'); }} catch (_) {{}}
+                        if (Number.isFinite(saved?.width)) card.style.width = Math.max(320, saved.width) + 'px';
+                        card.dataset.f5PanelOpen = '0';
+                        const rect = root.getBoundingClientRect();
+                        place(Number.isFinite(saved?.left) ? saved.left : window.innerWidth - rect.width - 16,
+                              Number.isFinite(saved?.top) ? saved.top : window.innerHeight - rect.height - 16);
+                        let drag = null;
+                        handle.addEventListener('pointerdown', event => {{
+                            if (event.button !== 0) return;
+                            event.preventDefault();
+                            const box = root.getBoundingClientRect();
+                            drag = {{x: event.clientX, y: event.clientY, left: box.left, top: box.top}};
+                            handle.setPointerCapture(event.pointerId);
+                        }});
+                        handle.addEventListener('pointermove', event => {{
+                            if (drag) place(drag.left + event.clientX - drag.x, drag.top + event.clientY - drag.y);
+                        }});
+                        const finish = () => {{
+                            if (!drag) return;
+                            const box = root.getBoundingClientRect();
+                            place(box.left, box.top, true);
+                            drag = null;
+                        }};
+                        handle.addEventListener('pointerup', finish);
+                        handle.addEventListener('pointercancel', finish);
+                        window.addEventListener('resize', () => {{
+                            const box = root.getBoundingClientRect();
+                            place(box.left, box.top, true);
+                        }});
+                        new ResizeObserver(() => {{
+                            const box = root.getBoundingClientRect();
+                            place(box.left, box.top, true);
+                        }}).observe(card);
+                    }})()"""
                 )
-                record_activity(t("Console pronto."))
-                refresh_activity()
-                ui.timer(0.25, refresh_activity)
 
-            with ui.page_sticky(position="bottom-right", x_offset=16, y_offset=16) as progress_corner:
-                with ui.card().classes("studio-card w-80 max-w-[calc(100vw-2rem)] shadow-lg"):
-                    progress_label = ui.label("").classes("font-medium")
-                    progress_bar = ui.linear_progress(value=0).classes("w-full")
-            progress_corner.set_visibility(False)
+            ui.timer(0.2, enable_console_drag, once=True)
+            record_activity(t("Console pronto."))
+            refresh_activity()
+            ui.timer(0.25, refresh_activity)
             progress_timer = ui.timer(0.2, redraw_progress, active=False)
             draft_settings = {
                 "origin": origin,
                 "input_model": input_model,
-                "use_whisperx": use_whisperx,
+                "use_sortformer": use_sortformer,
                 "expected_voices": expected_voices,
                 "recover_missing": recover_missing,
                 "separate_vocals": separate_vocals,
                 "destination": destination,
                 "translation_provider": translation_provider,
+                "line_ai_provider": line_ai_provider,
                 "sync_translation": sync_translation,
                 "output_model": output_model,
+                "qwen_x_vector_only": qwen_x_vector_only,
                 "treat_audio": treat_audio,
                 "background": background,
                 "voice_volume": voice_volume,
@@ -1904,7 +2420,8 @@ def register_video_dubbing_page(service, shell, studio_action):
                 "latency": latency,
             }
             restore_draft()
-            show_whisperx_options()
+            show_sortformer_options()
+            show_qwen_install_button()
             for control in draft_settings.values():
                 control.on_value_change(lambda: save_draft())
             switch_mode(initial_human)

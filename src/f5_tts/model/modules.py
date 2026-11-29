@@ -172,6 +172,23 @@ class SinusPositionEmbedding(nn.Module):
 # convolutional position embedding
 
 
+def _fast_grouped_conv1d(x: torch.Tensor, conv: nn.Conv1d) -> torch.Tensor:
+    """Tensor-Core grouped GEMM equivalent of Conv1d for large kernels on CUDA FP16/BF16."""
+    batch, channels, length = x.shape
+    groups = conv.groups
+    c_per_group = channels // groups
+    kernel = conv.kernel_size[0]
+    pad = conv.padding[0]
+    x_pad = F.pad(x, (pad, pad)) if pad else x
+    patches = x_pad.view(batch, groups, c_per_group, length + 2 * pad).unfold(3, kernel, 1)
+    cols = patches.permute(1, 0, 3, 2, 4).reshape(groups, batch * length, c_per_group * kernel)
+    weight = conv.weight.view(groups, c_per_group, c_per_group * kernel).transpose(1, 2)
+    out = torch.bmm(cols, weight).view(groups, batch, length, c_per_group).permute(1, 0, 3, 2).reshape(batch, channels, length)
+    if conv.bias is not None:
+        out = out + conv.bias.view(1, channels, 1)
+    return out
+
+
 class ConvPositionEmbedding(nn.Module):
     def __init__(self, dim, kernel_size=31, groups=16):
         super().__init__()
@@ -191,8 +208,18 @@ class ConvPositionEmbedding(nn.Module):
 
         if mask is not None:
             x = x.masked_fill(~mask, 0.0)
+        fast_conv = (not self.training) and x.is_cuda and x.dtype in (torch.float16, torch.bfloat16)
         for i, block in enumerate(self.conv1d):
-            x = block(x)
+            if (
+                fast_conv
+                and isinstance(block, nn.Conv1d)
+                and block.groups > 1
+                and block.stride == (1,)
+                and block.dilation == (1,)
+            ):
+                x = _fast_grouped_conv1d(x, block)
+            else:
+                x = block(x)
             if mask is not None and i in self.layer_need_mask_idx:
                 x = x.masked_fill(~mask, 0.0)
 

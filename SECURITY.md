@@ -7,8 +7,8 @@ latest release before reporting an issue.
 
 | Version | Supported |
 | ------- | --------- |
-| 1.3.6   | :white_check_mark: |
-| < 1.3.6 | :x: |
+| 1.3.6.1 | :white_check_mark: |
+| < 1.3.6.1 | :x: |
 
 This table should be updated whenever a new release becomes the supported
 version.

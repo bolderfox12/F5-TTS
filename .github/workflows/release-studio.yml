@@ -42,7 +42,7 @@ jobs:
           from pathlib import Path
 
           version = tomllib.loads(Path('pyproject.toml').read_text())['project']['version']
-          assert re.fullmatch(r'\d+\.\d+\.\d+', version), version
+          assert re.fullmatch(r'\d+\.\d+\.\d+(?:\.\d+)?', version), version
           assert Path(f'docs/releases/v{version}.md').is_file()
           wheel, = Path('dist').glob('*.whl')
           with zipfile.ZipFile(wheel) as archive:
@@ -50,7 +50,11 @@ jobs:
                           'f5_tts/studio/microphone.js', 'f5_tts/studio/model_pages.py',
                           'f5_tts/studio/i18n.py', 'f5_tts/studio/locales/messages.json',
                           'f5_tts/studio/story_pages.py', 'f5_tts/studio/story_tools.py',
-                          'f5_tts/studio/training_pages.py', 'f5_tts/studio/file_pages.py'}
+                          'f5_tts/studio/training_pages.py', 'f5_tts/studio/file_pages.py',
+                          'f5_tts/studio/qwen3_tts_backend.py',
+                          'f5_tts/studio/sortformer_diarization.py',
+                          'f5_tts/studio/sortformer_worker.py',
+                          'f5_tts/studio/studio_ai_director.py', 'f5_tts/studio/ui_v2.py'}
               assert required <= set(archive.namelist())
               metadata = archive.read(f'f5_tts-{version}.dist-info/METADATA').decode()
               assert f'Version: {version}\n' in metadata

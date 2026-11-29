@@ -1,26 +1,89 @@
-# F5 Studio
+<div align="center">
 
-[![Python](https://img.shields.io/badge/Python-3.11%E2%80%933.15-brightgreen)](pyproject.toml)
-[![Licença MIT](https://img.shields.io/badge/C%C3%B3digo-MIT-blue)](LICENSE)
+# 🎙️ F5 Studio
 
-Studio local para **criar áudio, dublar vídeos com IA ou com voz humana e editar a montagem**.
-A interface usa NiceGUI e abre no navegador. A branch `main` contém os recursos descritos aqui.
-O número de versão declarado pelo pacote continua sendo **1.3.6**. [Histórico de versões](CHANGELOG.md)
+**Aplicativo local para síntese de voz, dublagem de vídeo, edição na timeline e treinamento F5-TTS.**
 
-- [Instalação](#instalação)
-- [Dublagem por IA e gravação humana](#dublagem-por-ia-e-gravação-humana)
-- [Editor de vídeo avançado](#editor-de-vídeo-avançado)
-- [Criação de áudio, modelos e treinamento](#criação-de-áudio-modelos-e-treinamento)
-- [Workspace, atualização e diagnóstico](#workspace-atualização-e-diagnóstico)
+[![Python](https://img.shields.io/badge/Python-3.11%E2%80%933.15-14b8a6?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
+[![PyTorch CUDA](https://img.shields.io/badge/PyTorch-CUDA%20Graph-0ea5e9?style=flat-square&logo=pytorch&logoColor=white)](docs/otimizacoes-gpu.md)
+[![NiceGUI](https://img.shields.io/badge/UI-NiceGUI%204-8b5cf6?style=flat-square)](src/f5_tts/studio/ui_v2.py)
+[![Idiomas](https://img.shields.io/badge/Interface-7%20Idiomas-10b981?style=flat-square)](src/f5_tts/studio/i18n.py)
+[![Licença MIT](https://img.shields.io/badge/Licen%C3%A7a-MIT-334155?style=flat-square)](LICENSE)
 
-## Instalação
+[Instalação rápida](#-instalação-rápida) · [Recursos](#-recursos-principais) · [Console de IA](#-console-central-de-ia) · [Documentação](#-documentação-completa) · [Segurança](#-segurança)
 
-### Requisitos
+</div>
 
-- **Git**, **FFmpeg** e **FFprobe** no `PATH`. Para incorporar legendas ou texto, use um FFmpeg com `subtitles` e `drawtext`. O filtro `rubberband`, quando disponível, melhora as alterações extremas de pitch.
-- **Python 3.15** para o launcher deste repositório. O pacote declara suporte de Python 3.11 a 3.15. A configuração de referência atual do Studio foi usada com **Python 3.15.2 no Linux/WSL2**.
-- **uv** para seguir os comandos abaixo. [Instalação do uv](https://docs.astral.sh/uv/getting-started/installation/)
-- **Voz por IA na dublagem** usa o ambiente separado do Chatterbox. O Whisper também usa esse ambiente para identificar personagens. **Música e efeitos separados do original** usam o Demucs opcional. A gravação humana funciona localmente no navegador.
+---
+
+## ✨ Visão Geral
+
+O **F5 Studio** oferece uma interface de navegador servida localmente (`http://127.0.0.1:7862`) para síntese de voz, edição e dublagem. Alguns fluxos podem usar provedores de IA em nuvem quando configurados; os motores locais opcionais incluem F5-TTS, Chatterbox e Qwen3-TTS.
+
+A interface moderna combina um palco cinematográfico com precisão editorial focada em áudio e produtividade:
+
+- **Temas Escuro Pro & Claro Editorial** com alternância instantânea e zero flash.
+- **Omni-Console central de IA** com 5 modos: **Fala instantânea**, **Assistente IA**, **Criar Voz com IA**, **Roteiro & História** e **Direção de Dublagem** — configurável em 1 clique para **Ollama (IA Local)**, **Google Gemini**, **OpenAI (GPT)** ou **Anthropic (Claude)**.
+- **Biblioteca de vozes com orbes procedurais**, pré-escuta imediata e **Player Dock fixo** no rodapé.
+- **Paleta de Comandos (`Ctrl+K`)** e **7 idiomas offline** na interface (`Português`, `English`, `Español`, `Français`, `Deutsch`, `简体中文`, `日本語`).
+- **Controles de segurança locais**: validação de host/origem, limites de upload e cabeçalhos HTTP defensivos. Chaves configuradas são armazenadas no workspace local; consulte [segurança](docs/seguranca.md).
+
+---
+
+## 🚀 Recursos Principais
+
+### 🎤 Voz, Clonagem e Roteiros
+- **Multi-motor local:** **F5-TTS / E2-TTS** (com checkpoints personalizados em português ou outros idiomas), **Chatterbox Multilingual V3** e **Qwen3-TTS (0.6B / 1.7B)**.
+- **Painel inicial:** acesso às ferramentas de geração e ao Console Central de IA; a velocidade de síntese depende do modelo e do hardware.
+- **Regravar voz (`/revoice`):** troque a voz de uma gravação existente preservando ritmo e entonação.
+- **Histórias e elenco (`/stories`) & Projetos de narração (`/projects`):** atribua vozes e modelos diferentes por personagem, gerencie roteiros longos por blocos e exporte WAV/MP3 + legendas SRT.
+- **Gestão completa de vozes e modelos (`/voices`, `/models`, `/settings`):** cadastre ou remova checkpoints diretamente, exporte cópias **INT8** leves para CPU (~4× menores) e apague vozes ou áudios de referência com proteção contra exclusão de itens em uso.
+
+### 🎬 Vídeo, Dublagem e YouTube
+- **Dublagem por IA (`/video-dubbing`):** importe vídeos de até 500 MB (MP4/MOV/MKV/WebM), transcreva com **Whisper / faster-whisper + VAD**, identifique falantes com **Sortformer**, traduza com **NLLB-200 local** ou **Gemini**, ajuste duração (até `1,30×`) e separe música/efeitos com **Demucs**.
+- **Dublagem humana ADR (`/video-dubbing-human`):** grave takes humanos direto no navegador com contagem regressiva e combine com falas por IA no mesmo projeto.
+- **Editor de vídeo avançado (`/video-editor`):** cortes na timeline, legendas estilizadas, mixagem com trilha de fundo e renderização MP4 via FFmpeg.
+- **Estúdio YouTube (`/youtube-studio`):** organize referências, roteiros e cenas para produção de vídeos.
+
+### 🎧 Áudio, Transcrição e Treinamento
+- **Transcrição e legendas (`/transcription`):** Whisper local com detecção VAD e recuperação de falas ausentes, exportando SRT e TXT.
+- **Separar voz e fundo (`/audio-cleanup`) & Ferramentas de áudio (`/audio-tools`):** Demucs, normalização `loudnorm`, redução de ruído `afftdn` e remoção de silêncio.
+- **Biblioteca de arquivos (`/files`):** inventário rápido (`os.scandir`) com busca instantânea, corte WAV, organização em pastas externas e exclusão em lote.
+- **Treinamento guiado (`/training`):** prepare datasets, revise transcrições com métricas de RMS/clipping, amplie vocabulário e faça fine-tuning F5-TTS em GPU NVIDIA (BF16/FP16, Adam 8-bit, multi-GPU e cache em RAM).
+
+---
+
+## 🤖 Console Central de IA
+
+No topo do **Painel inicial** (`/`), clique em **Configurar IA** para conectar qualquer provedor em segundos:
+
+| Provedor | Execução | Destaques |
+| --- | --- | --- |
+| **Ollama (IA Local)** | 100% local (`127.0.0.1:11434`) | Gratuito, privado, funciona em modo offline, detecção automática de modelos baixados. |
+| **Google Gemini** | Nuvem (API Key) | `gemini-2.5-flash`, `gemini-2.5-pro` e modelos customizados. |
+| **OpenAI (GPT)** | Nuvem (API Key) | `gpt-4.1-mini`, `gpt-4.1`, `gpt-4o-mini` e modelos customizados. |
+| **Anthropic (Claude)** | Nuvem (API Key) | `claude-sonnet-4-5`, `claude-haiku-4-5` e modelos customizados. |
+
+📖 Guia completo de modos, atalhos e variáveis de ambiente: **[docs/console-ia.md](docs/console-ia.md)**
+
+---
+
+## ⚡ Otimizações
+
+O código inclui caminhos opcionais de inferência CUDA Graph, convolução agrupada otimizada e cache, além de workers isolados para alguns motores de voz. O uso e o ganho dependem do modelo, da GPU e das versões instaladas; veja a [documentação técnica](docs/otimizacoes-gpu.md).
+
+---
+
+## 📦 Instalação Rápida
+
+### Requisitos de Sistema
+
+- **Python 3.11–3.15** (recomendado **Python 3.15** para o launcher padrão)
+- **Git**, **FFmpeg** e **FFprobe** no `PATH`
+- **[uv](https://docs.astral.sh/uv/getting-started/installation/)** para gerenciar ambientes isolados
+- *(Opcional)* **GPU NVIDIA com CUDA** para síntese ultrarrápida e treinamento guiado
+- *(Opcional)* **[Ollama](https://ollama.com/)** para usar IA 100% local no Console Central
+- *(Opcional)* **faster-whisper** para usar esse backend de ASR; sem ele, o Studio usa Transformers
 
 No Ubuntu, Debian ou WSL2:
 
@@ -29,239 +92,113 @@ sudo apt update
 sudo apt install git ffmpeg libsndfile1 build-essential
 ```
 
-No Windows, instale Git e adicione a pasta `bin` do FFmpeg ao `PATH`. No macOS, as bibliotecas de
-sistema podem ser instaladas com `brew install ffmpeg libsndfile`. Em Linux, instale
-`fonts-noto-cjk` se faltarem caracteres em coreano, japonês ou chinês na interface ou nas legendas.
+### Linux / WSL2
 
-### Studio no Linux ou WSL2
-
-O exemplo instala o backend CPU. Para NVIDIA, substitua `--torch-backend=cpu` por um backend
-CUDA correspondente ao driver, como `--torch-backend=cu132` quando compatível. Mantenha
-PyTorch e TorchAudio no mesmo ambiente e no mesmo backend. [Guia do PyTorch no uv](https://docs.astral.sh/uv/guides/integration/pytorch/)
+Para GPU NVIDIA, troque `--torch-backend=cpu` pelo backend CUDA compatível com seu driver (ex.: `--torch-backend=cu128` ou `--torch-backend=cu132`).
 
 ```bash
 git clone https://github.com/bolderfox12/F5-TTS.git
 cd F5-TTS
+
 uv venv --python 3.15 .studio/interface-python315
 uv pip install --python .studio/interface-python315/bin/python --torch-backend=cpu -e ".[studio]"
 uv pip check --python .studio/interface-python315/bin/python
+
 bash iniciar-studio.sh
 ```
 
-Abra [http://127.0.0.1:7862](http://127.0.0.1:7862). Use
-`bash iniciar-studio.sh --port 7872 --no-browser` para iniciar na porta 7872 e abrir
-[http://127.0.0.1:7872](http://127.0.0.1:7872) manualmente.
+Acesse **[http://127.0.0.1:7862](http://127.0.0.1:7862)** no navegador.
 
-### Equivalente no Windows PowerShell
+> Opções úteis do launcher:
+> - `bash iniciar-studio.sh --no-browser` — inicia sem abrir aba automaticamente
+> - `bash iniciar-studio.sh --port 7872` — usa outra porta local
+> - `f5-tts_studio --workspace .studio` — comando CLI instalado pelo pacote
 
-Execute no clone do repositório, com as dependências de sistema instaladas:
+Para instalar somente o backend opcional faster-whisper no ambiente do Studio:
+
+```bash
+uv pip install --python .studio/interface-python315/bin/python "faster_whisper==0.10.1"
+```
+
+### Windows (PowerShell)
 
 ```powershell
+git clone https://github.com/bolderfox12/F5-TTS.git
+cd F5-TTS
+
 uv venv --python 3.15 .studio/interface-python315
 $studioPython = ".studio/interface-python315/Scripts/python.exe"
 uv pip install --python $studioPython --torch-backend=cpu -e ".[studio]"
 uv pip check --python $studioPython
+
 & $studioPython -m f5_tts.studio.app --workspace .studio
 ```
 
-Em outro ambiente com o extra `studio` instalado, também é possível iniciar com
-`f5-tts_studio --workspace .studio`. Esse comando aceita `--port` e `--no-browser`.
+### Ambientes Opcionais (Chatterbox V3 e Demucs)
 
-### Chatterbox Multilingual V3
-
-Crie o segundo ambiente dentro do workspace. O exemplo usa o commit do Chatterbox validado neste
-Studio. Para CUDA, escolha um backend compatível nos dois ambientes. [Código do Chatterbox validado](https://github.com/resemble-ai/chatterbox/commit/ab55923c27757c90cfcc407baa57dc25a7d25217)
+<details>
+<summary><strong>Chatterbox Multilingual V3 (voz expressiva multilíngue)</strong></summary>
 
 ```bash
 uv venv --python 3.15 .studio/chatterbox/.venv
 uv pip install --python .studio/chatterbox/.venv/bin/python --torch-backend=cpu \
   "torch>=2.15.0" "torchaudio>=2.10.0" \
   "chatterbox-tts @ git+https://github.com/resemble-ai/chatterbox.git@ab55923c27757c90cfcc407baa57dc25a7d25217"
-uv pip check --python .studio/chatterbox/.venv/bin/python
 .studio/chatterbox/.venv/bin/python -c "from chatterbox.mtl_tts import ChatterboxMultilingualTTS"
 ```
 
-No Windows, use `.studio/chatterbox/.venv/Scripts/python.exe` nos comandos após `uv venv`.
-Com outro workspace, use a estrutura `<workspace>/chatterbox/.venv`.
+*(Para aceleração por CUDA Graph no Chatterbox, use o mesmo `--torch-backend=cu...` da sua GPU.)*
 
-### Demucs para música e efeitos
+</details>
 
-O ambiente abaixo foi validado em CPU. O Studio procura o executável em
-`<workspace>/demucs/.venv`, no `PATH` ou no caminho informado em `F5_STUDIO_DEMUCS`.
-Os pesos `htdemucs` são baixados no primeiro uso. [Projeto Demucs](https://github.com/facebookresearch/demucs)
+<details>
+<summary><strong>Demucs (separação de voz, música e efeitos para dublagem)</strong></summary>
 
 ```bash
 uv venv --python 3.12 .studio/demucs/.venv
 uv pip install --python .studio/demucs/.venv/bin/python --torch-backend=cpu \
   "torch==2.8.0" "torchaudio==2.8.0" "demucs==4.0.1" soundfile
-uv pip check --python .studio/demucs/.venv/bin/python
 ```
 
-No Windows, use `.studio/demucs/.venv/Scripts/python.exe`. Para exportar só com as vozes,
-deixe **Áudio de fundo** em 0%.
+</details>
 
-## Dublagem por IA e gravação humana
+---
 
-Use **Dublagem → Dublagem por IA** ou **Dublagem convencional com humanos**. O vídeo,
-o roteiro e os takes são compartilhados ao alternar de modo dentro da sessão aberta.
+## 📚 Documentação Completa
 
-- **Entrada e transcrição.** Importe MP4, MOV, MKV ou WebM de até **500 MB**. Escolha
-  Whisper Small, Whisper Turbo ou Gemini. A segunda passada em intervalos com som pode recuperar
-  falas ausentes. Os cartões identificam os trechos recuperados e permitem corrigir texto, tempos
-  e personagem. Ouça e escolha a referência de voz de cada personagem.
-- **Tradução e síntese.** Escolha NLLB local ou Gemini, independentemente do transcritor.
-  A dublagem oferece português, inglês, espanhol, francês, alemão, coreano, japonês e mandarim
-  em caracteres simplificados. O Chatterbox ou um modelo registrado gera as falas. Ouça, edite
-  e regenere cada trecho. A compatibilidade de idioma depende do modelo escolhido.
-- **Ajuste de duração.** Os cartões medem quanto a fala excede a janela. O ajuste de velocidade
-  da IA vai até **1,30×**. O Gemini pode sugerir expressões mais curtas por fala ou testá-las
-  automaticamente na prévia. O Studio mede o áudio regerado antes de aplicar uma alternativa.
-  A sincronização usa os tempos da fala na timeline.
-- **Gravação humana (ADR).** Escolha o microfone, confira o medidor, grave com bipes e contagem
-  3–2–1 e acompanhe o tempo restante. Use o guia mudo, o original a 20% ou música e efeitos do
-  Demucs. Grave vários takes, ouça e escolha o ativo. É possível combinar IA e takes humanos
-  na mesma mixagem, com ajuste de latência global e por fala.
-- **Mixagem e saída.** Controle separadamente voz e trilha de fundo, ative o tratamento de
-  áudio quando necessário e acompanhe o progresso. Compare o original com o dublado antes de
-  exportar. A exportação direta preserva o fluxo de vídeo e gera MP4 ou MKV, conforme o codec,
-  além do SRT. O editor de dublagem também permite cortes, clipes extras, transição por
-  escurecimento, música e legendas ajustáveis.
-
-No modo Gemini, use a chave configurada no Studio ou `GEMINI_API_KEY`. A transcrição envia
-o áudio extraído ao Google. A tradução e o encurtamento enviam texto. Whisper, NLLB, Chatterbox,
-Demucs e FFmpeg rodam na máquina. Use o modo offline após baixar os pesos locais.
-
-[Passo a passo da dublagem e do ADR](docs/guia-studio.md#dublagem-de-vídeo)
-
-## Editor de vídeo avançado
-
-Abra **Edição → Editor de vídeo avançado**. Crie ou reabra uma montagem salva, importe
-arquivos ou busque vídeos, áudio e SRT da biblioteca do Studio.
-
-- **Enviar ao editor de vídeo** leva resultados de **Criar áudio**, **Dublagem**, **Projetos de
-  narração**, **Histórias e personagens** e **Biblioteca de áudios** para um projeto novo ou existente.
-- A **timeline** reúne vídeo principal, vídeo sobreposto, faixas de áudio, texto e legendas.
-  Arraste clipes, aumente o zoom, ajuste cortes ou pressione **S** para dividir no cursor.
-  O botão direito permite duplicar clipes e criar cópias de faixas de áudio.
-- Vídeos com som entram com imagem e áudio vinculados. Adicione faixas extras, ajuste volumes
-  e use **Efeitos de áudio** para configurar a altura do som de **−48 a +48 semitons** e graves,
-  médios e agudos de **−12 a +12 dB**.
-- Use **Adicionar texto** para títulos editáveis ou crie legendas na própria timeline.
-  No vídeo principal, **Efeitos de vídeo** oferece ajuste HSL, ajuste Lab com inversão de
-  luminosidade, mapa de gradiente, contração e expansão e redemoinho.
-  Os efeitos são ajustáveis e combináveis.
-  **Aplicar e gerar prévia** abre a montagem no trecho alterado.
-- **Transições** permite dissolver, entrar a partir do preto ou deslizar o vídeo. Para áudio,
-  ajuste a entrada e saída gradual ou mescle o clipe com o anterior da mesma faixa.
-- Exporte **MP4 e SRT** em HD, Full HD ou formato vertical.
-
-[Passo a passo da montagem](docs/guia-studio.md#editor-de-vídeo-avançado)
-
-## Criação de áudio, modelos e treinamento
-
-| Área | Recursos |
+| Documento | Conteúdo |
 | --- | --- |
-| **Criar áudio e regravar** | Referências gravadas ou importadas, voz por trecho, síntese F5-TTS ou Chatterbox, exportação WAV/MP3 e monitoramento da geração. |
-| **Minhas vozes e biblioteca** | Referências salvas, forma de onda, cortes, busca, organização de arquivos e histórico de geração. |
-| **Histórias e narração** | Elenco com vozes e modelos por personagem, revisão de blocos, pausas e exportação de áudio, roteiro e legendas conforme o projeto. |
-| **Transcrição e ferramentas de áudio** | Whisper, tradução NLLB, revisão e exportação TXT/SRT, conversão, nivelamento e redução de ruído pelo FFmpeg. |
-| **Revisão e consoles de IA** | Revisão com Gemini, OpenAI, Claude ou Ollama local. Análise de referência e geração de mídia pelos provedores disponíveis na interface. |
-| **Meus modelos e treinamento** | Cadastro de checkpoints e vocabulários, comparação de versões, treino guiado com CUDA e exportação INT8 para CPU x86. |
+| **[Guia do F5 Studio](docs/guia-studio.md)** | Manual completo passo a passo: primeiro áudio, dublagem IA/ADR, editor de vídeo, treinamento, BigVGAN, INT8 e solução de problemas. |
+| **[Arquitetura do Projeto](docs/arquitetura.md)** | Diagrama de componentes, mapa completo de módulos, mapa de rotas HTTP e estrutura do workspace `.studio/`. |
+| **[Console Central de IA](docs/console-ia.md)** | Como usar os 5 modos do Omni-Console e configurar Ollama local, Gemini, OpenAI (GPT) ou Claude. |
+| **[Otimizações de GPU & CPU](docs/otimizacoes-gpu.md)** | Caminhos CUDA Graph, convolução agrupada, workers de voz, coordenação de VRAM e quantização INT8. |
+| **[Arquitetura de Segurança](docs/seguranca.md)** | Confinamento loopback, cabeçalhos HTTP, permissões `0o600`, proteção anti-SSRF e guardrails de IA. |
+| **[Política de Segurança](SECURITY.md)** | Versões suportadas e canal privado para reporte de vulnerabilidades. |
+| **[Histórico de Versões](CHANGELOG.md)** | Registro de mudanças por versão. |
 
-O seletor no cabeçalho oferece português do Brasil, inglês, espanhol, francês, alemão,
-chinês simplificado e japonês para a interface. Nas referências de voz, é possível medir
-nível e clipping, recortar a gravação e transcrevê-la com Whisper. Use o painel de revisão
-para testar sugestões antes de aplicar o roteiro. Os consoles de IA podem gerar mídia
-quando o provedor, o modelo e a chave permitem. As chamadas em nuvem usam a cota do provedor.
+---
 
-Para usar BigVGAN, inicialize o submódulo a partir do clone editável:
+## 🔒 Segurança
 
-```bash
-git submodule update --init -- src/third_party/BigVGAN
-```
+O F5 Studio roda exclusivamente em `127.0.0.1`, protege todas as rotas HTTP e WebSocket contra acesso cross-origin (`StudioBrowserBoundary`), injeta cabeçalhos defensivos (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Resource-Policy`), grava credenciais atomicamente com permissão `0o600` e bloqueia SSRF/path traversal em integrações locais e externas.
 
-[Guia completo do Studio](docs/guia-studio.md)
+Leia todos os detalhes em **[docs/seguranca.md](docs/seguranca.md)** e **[SECURITY.md](SECURITY.md)**.
 
-## Workspace, atualização e diagnóstico
+---
 
-Com o launcher, o workspace é `.studio/` e o cache do Hugging Face é
-`.cache/huggingface/`. O comando `f5-tts_studio` sem `--workspace` usa
-`~/.f5tts-studio/`. Mantenha a mesma pasta para reabrir suas montagens, modelos,
-biblioteca e histórico. Os takes ficam em `outputs/dubbing/<projeto>/takes/<fala>/`
-dentro do workspace. Os cortes e clipes das montagens são salvos no projeto.
-Faça backup também de `data/` e `ckpts/` se você treina modelos.
+## 🧪 Testes
 
-Para atualizar no Linux ou WSL2, pare o processo em execução e use a mesma venv e o mesmo
-workspace. Troque `cpu` pelo backend que instalou, caso use CUDA.
+Execute a suíte de testes unitários e de integração de rotas:
 
 ```bash
-git pull --ff-only
-uv pip install --python .studio/interface-python315/bin/python --torch-backend=cpu -e ".[studio]"
-uv pip check --python .studio/interface-python315/bin/python
-bash iniciar-studio.sh
+.studio/interface-python315/bin/python -m unittest \
+  tests/test_dubbing_improvements.py \
+  tests/test_studio.py \
+  tests/test_guided_training.py -v
 ```
 
-No PowerShell, use o mesmo caminho `Scripts/python.exe` dos comandos de instalação.
+---
 
-| Sintoma | O que conferir |
-| --- | --- |
-| O navegador não abre o Studio | Mantenha o processo rodando e confira a porta exibida no terminal. Se estiver ocupada, use `--port 7872`. |
-| O microfone não aparece | Abra pelo endereço `127.0.0.1` ou `localhost` e permita o uso do microfone no navegador. |
-| CUDA indisponível | Confira `nvidia-smi` e `torch.cuda.is_available()` dentro da venv usada pelo Studio. |
-| Falha ao carregar Chatterbox ou Demucs | Confira se a venv está dentro do workspace aberto e se os pesos do modelo estão disponíveis. |
-| Texto ou legenda não aparece no vídeo | Confira `ffmpeg -filters` e a disponibilidade de `drawtext`, `subtitles` e fontes com os caracteres usados. |
-| O Gemini não responde | Confira a chave, a cota, o modelo configurado e se o modo offline está desligado. |
+## 📄 Licença e Créditos
 
-### Validação
-
-A instalação limpa em CPU no Linux/WSL2 foi verificada com Python 3.15.2 para Studio
-e Chatterbox, e Python 3.12.16 para Demucs. A verificação incluiu dependências,
-abertura das páginas de dublagem e edição, importação do Chatterbox, inicialização
-do CLI do Demucs e uma tradução local com NLLB.
-
-No ambiente do Studio, execute:
-
-```bash
-.studio/interface-python315/bin/python -m unittest discover -s tests -v
-```
-
-`testar-historias-navegador.py`, `testar-microfone-navegador.py` e
-`testar-modelo-real.py` têm verificações opcionais da interface e da síntese, com
-instruções nos próprios arquivos.
-
-## Projeto original e créditos
-
-O Studio usa **F5-TTS: A Fairytaler that Fakes Fluent and Faithful Speech with Flow Matching**.
-
-- [Upstream repository](https://github.com/SWivid/F5-TTS)
-- [Research paper](https://arxiv.org/abs/2410.06885)
-- [Original demos](https://swivid.github.io/F5-TTS/)
-- [Model repository](https://huggingface.co/SWivid/F5-TTS)
-
-
-### Agradecimentos
-
-- [E2-TTS](https://arxiv.org/abs/2406.18009) brilliant work, simple and effective
-- [Emilia](https://arxiv.org/abs/2407.05361), [WenetSpeech4TTS](https://arxiv.org/abs/2406.05763), [LibriTTS](https://arxiv.org/abs/1904.02882), [LJSpeech](https://keithito.com/LJ-Speech-Dataset/) valuable datasets
-- [lucidrains](https://github.com/lucidrains) initial CFM structure with also [bfs18](https://github.com/bfs18) for discussion
-- [SD3](https://arxiv.org/abs/2403.03206) & [Hugging Face diffusers](https://github.com/huggingface/diffusers) DiT and MMDiT code structure
-- [torchdiffeq](https://github.com/rtqichen/torchdiffeq) as ODE solver, [Vocos](https://huggingface.co/charactr/vocos-mel-24khz) and [BigVGAN](https://github.com/NVIDIA/BigVGAN) as vocoder
-- [FunASR](https://github.com/modelscope/FunASR), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [UniSpeech](https://github.com/microsoft/UniSpeech), [SpeechMOS](https://github.com/tarepan/SpeechMOS) for evaluation tools
-- [ctc-forced-aligner](https://github.com/MahmoudAshraf97/ctc-forced-aligner) for speech edit test
-- [mrfakename](https://x.com/realmrfakename) huggingface space demo ~
-- [f5-tts-mlx](https://github.com/lucasnewman/f5-tts-mlx/tree/main) Implementation with MLX framework by [Lucas Newman](https://github.com/lucasnewman)
-- [F5-TTS-ONNX](https://github.com/DakeQQ/F5-TTS-ONNX) ONNX Runtime version by [DakeQQ](https://github.com/DakeQQ)
-- [Yuekai Zhang](https://github.com/yuekaizhang) upstream runtime contributions ~
-
-### Citação
-```
-@article{chen-etal-2024-f5tts,
-      title={F5-TTS: A Fairytaler that Fakes Fluent and Faithful Speech with Flow Matching},
-      author={Yushen Chen and Zhikang Niu and Ziyang Ma and Keqi Deng and Chunhui Wang and Jian Zhao and Kai Yu and Xie Chen},
-      journal={arXiv preprint arXiv:2410.06885},
-      year={2024},
-}
-```
-## Licença
-
-O código usa a [licença MIT](LICENSE). Os pesos pré-treinados do F5-TTS têm licença CC BY-NC. Consulte a licença de cada modelo adicional para o seu uso.
+Distribuído sob a licença **[MIT](LICENSE)**. Baseado no projeto **F5-TTS** (*A Fairytaler that Fakes Fluent and Faithful Speech with Flow Matching*), estendido com o workstation **F5 Studio**, otimizações CUDA Graph, dublagem multimodal, editor de vídeo e Diretor de IA unificado.

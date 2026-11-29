@@ -22,7 +22,7 @@ import soundfile as sf
 import torch
 
 from f5_tts.audio import local_audio_input
-from f5_tts.studio import chatterbox_backend as chatterbox
+from f5_tts.studio import chatterbox_backend as chatterbox, qwen3_tts_backend as qwen3_tts
 from f5_tts.studio.i18n import INTERFACE_LANGUAGES, translate
 from f5_tts.studio.local_tools import LocalTools
 from f5_tts.studio.story_tools import StoryTools
@@ -54,12 +54,15 @@ class StudioService(StoryTools, LocalTools):
         self.uploads = self.home / "uploads"
         self.outputs = self.home / "outputs"
         self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
-        for folder in (self.uploads, self.outputs, self.data_root):
-            folder.mkdir(parents=True, exist_ok=True)
+        for folder in (self.uploads, self.outputs):
+            folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.data_root.mkdir(parents=True, exist_ok=True)
         self._backend = backend
         self._model_factory = model_factory
         self._model = None
         self._model_key = None
+        self._hardware_cache = None
+        self._workspace_cache = None
         self._operation = threading.Lock()
         self._storage = threading.RLock()
         self._generation_lock = threading.Lock()
@@ -77,16 +80,24 @@ class StudioService(StoryTools, LocalTools):
     def read(self):
         with self._storage:
             path = self.home / "workspace.json"
-            return (
-                json.loads(path.read_text(encoding="utf-8"))
-                if path.exists()
-                else {"voices": [], "history": [], "settings": {"device": "auto", "steps": 32, "speed": 1.0}}
-            )
+            try:
+                stat = path.stat()
+            except FileNotFoundError:
+                self._workspace_cache = None
+                return {"voices": [], "history": [], "settings": {"device": "auto", "steps": 32, "speed": 1.0}}
+            stamp = (stat.st_mtime_ns, stat.st_size)
+            cached = self._workspace_cache
+            if cached is not None and cached[0] == stamp:
+                raw = cached[1]
+            else:
+                raw = path.read_text(encoding="utf-8")
+                self._workspace_cache = (stamp, raw)
+            return json.loads(raw)
 
     def write(self, data):
         self._write_json(self.home / "workspace.json", data)
 
-    def _write_json(self, destination, data):
+    def _write_json(self, destination, data, *, private=False):
         with self._storage:
             temporary = tempfile.NamedTemporaryFile(
                 mode="w", encoding="utf-8", dir=self.home, suffix=".tmp", delete=False
@@ -95,7 +106,11 @@ class StudioService(StoryTools, LocalTools):
             try:
                 with temporary:
                     json.dump(data, temporary, ensure_ascii=False, indent=2)
+                if private:
+                    os.chmod(path, 0o600)
                 path.replace(destination)
+                if Path(destination) == self.home / "workspace.json":
+                    self._workspace_cache = None
             finally:
                 path.unlink(missing_ok=True)
 
@@ -121,6 +136,7 @@ class StudioService(StoryTools, LocalTools):
                 for model in self.models()
             },
             chatterbox.MODEL_ID: chatterbox.MODEL_NAME,
+            **qwen3_tts.MODEL_NAMES,
         }
 
     def backend(self):
@@ -287,6 +303,58 @@ class StudioService(StoryTools, LocalTools):
             self.write(data)
         return voice
 
+    def delete_voice(self, voice_id, delete_file=False):
+        """Remove a saved voice from Minhas vozes, optionally deleting its managed reference file."""
+        if not self._operation.acquire(blocking=False):
+            raise ValueError("Aguarde a geração ou o treinamento terminar antes de remover vozes.")
+        try:
+            with self._storage:
+                data = self.read()
+                voice = next((item for item in data.get("voices", []) if item["id"] == voice_id), None)
+                if voice is None:
+                    raise ValueError("Essa voz não está cadastrada.")
+                for project in data.get("narrations", []):
+                    if any(
+                        block.get("voice") == voice_id
+                        or block.get("character")
+                        in {
+                            character["id"]
+                            for character in project.get("characters", [])
+                            if character.get("voice") == voice_id
+                        }
+                        for block in project.get("blocks", [])
+                    ):
+                        raise ValueError(
+                            "Esta voz está em uso por uma narração ou história. Troque a voz nesses projetos antes de removê-la."
+                        )
+                ref_path = voice.get("reference") or ""
+                data["voices"] = [item for item in data.get("voices", []) if item["id"] != voice_id]
+                freed = 0
+                if delete_file and ref_path:
+                    resolved = Path(ref_path).resolve()
+                    still_used = any(
+                        item.get("reference") and Path(item["reference"]).resolve() == resolved
+                        for item in data["voices"]
+                    )
+                    if still_used:
+                        self.write(data)
+                        raise ValueError(
+                            "Outra voz salva usa este mesmo arquivo; o cadastro foi removido sem apagar o WAV."
+                        )
+                    managed_roots = (self.uploads.resolve(), self.outputs.resolve())
+                    if resolved.is_file() and any(resolved.is_relative_to(root) for root in managed_roots):
+                        freed = resolved.stat().st_size
+                        resolved.unlink(missing_ok=True)
+                    data["reference_library"] = [
+                        item
+                        for item in data.get("reference_library", [])
+                        if not (item.get("path") and Path(item["path"]).resolve() == resolved)
+                    ]
+                self.write(data)
+                return freed
+        finally:
+            self._operation.release()
+
     def save_generated_reference(self, name, audio_path, transcript):
         """Curate one approved generated sample into the reusable voice-reference library."""
         audio_path = Path(audio_path).resolve()
@@ -329,14 +397,15 @@ class StudioService(StoryTools, LocalTools):
                 settings["tensorrt_enabled"] = bool(tensorrt_enabled)
             if tensorrt_url is not None:
                 url = tensorrt_url.strip().rstrip("/")
-                if url and not url.startswith(("http://", "https://")):
-                    raise ValueError("O endereço TensorRT precisa começar com http:// ou https://.")
+                if url:
+                    from f5_tts.studio.tensorrt_backend import _base_url
+
+                    url = _base_url(url)
                 settings["tensorrt_url"] = url
             if tensorrt_model is not None:
-                model_name = tensorrt_model.strip()
-                if not model_name or len(model_name) > 100:
-                    raise ValueError("Informe um nome válido para o modelo Triton.")
-                settings["tensorrt_model"] = model_name
+                from f5_tts.studio.tensorrt_backend import _validate_model_name
+
+                settings["tensorrt_model"] = _validate_model_name(tensorrt_model)
             settings.setdefault("tensorrt_model", "f5_tts")
             self.write(data)
 
@@ -347,12 +416,14 @@ class StudioService(StoryTools, LocalTools):
         return check_connection(url if url is not None else settings.get("tensorrt_url", ""), settings.get("tensorrt_model", "f5_tts"))
 
     def hardware(self):
-        cuda = torch.cuda.is_available()
-        return {
-            "cuda": cuda,
-            "name": torch.cuda.get_device_name(0) if cuda else "CPU",
-            "memory": round(torch.cuda.get_device_properties(0).total_memory / 1024**3, 1) if cuda else 0,
-        }
+        if self._hardware_cache is None:
+            cuda = torch.cuda.is_available()
+            self._hardware_cache = {
+                "cuda": cuda,
+                "name": torch.cuda.get_device_name(0) if cuda else "CPU",
+                "memory": round(torch.cuda.get_device_properties(0).total_memory / 1024**3, 1) if cuda else 0,
+            }
+        return dict(self._hardware_cache)
 
     def training_hardware(self):
         """Return live GPU capacity and utilization for the training dashboard."""
@@ -786,9 +857,11 @@ class StudioService(StoryTools, LocalTools):
         remove_noise=False,
         stereo=False,
         *,
+        remove_silence=False,
         language=chatterbox.DEFAULT_LANGUAGE,
         speech_speed=None,
         cancel_event=None,
+        on_log=None,
         _part_directory=None,
         _part_progress=None,
     ):
@@ -821,6 +894,7 @@ class StudioService(StoryTools, LocalTools):
                 reference, transcript = voice["reference"], transcript or voice["transcript"]
             reference = self.validate_reference(reference or "", allow_external=bool(voice_id))
             using_chatterbox = model_id == chatterbox.MODEL_ID
+            using_qwen3 = model_id in qwen3_tts.MODEL_IDS
             vocabulary = ""
             architecture = "F5TTS_v1_Base"
             model_name = "F5-TTS original · inglês / chinês"
@@ -842,6 +916,13 @@ class StudioService(StoryTools, LocalTools):
                 if not python.is_file():
                     raise ValueError("Instale o ambiente do Chatterbox seguindo o guia do Studio.")
                 architecture, model_name = chatterbox.MODEL_ID, chatterbox.MODEL_NAME
+            elif using_qwen3:
+                if language not in qwen3_tts.LANGUAGES:
+                    raise ValueError("Escolha um idioma compatível com o Qwen3-TTS.")
+                python = qwen3_tts.qwen_python(self.home)
+                if not qwen3_tts.installed(self.home):
+                    raise ValueError("Instale o ambiente isolado do Qwen3-TTS na tela de dublagem antes de usá-lo.")
+                architecture, model_name = model_id, qwen3_tts.MODEL_NAMES[model_id]
             else:
                 selected = next((model for model in self.models() if model["id"] == model_id), None)
                 if selected is None:
@@ -854,14 +935,19 @@ class StudioService(StoryTools, LocalTools):
                 architecture, model_name = selected["architecture"], selected["name"]
             settings = data["settings"]
             selected_speed = settings["speed"] if speech_speed is None else float(speech_speed)
-            using_tensorrt = bool(settings.get("tensorrt_enabled")) and not using_chatterbox
+            using_tensorrt = bool(settings.get("tensorrt_enabled")) and not using_chatterbox and not using_qwen3
             if using_tensorrt and (project or checkpoint or model_id != "original"):
                 raise ValueError("O TensorRT configurado atende ao F5-TTS v1 Base original. Desative-o para usar modelos salvos ou treinados.")
             version = self.model_version(checkpoint)
-            if using_chatterbox or using_tensorrt:
-                if self._model is not None:
-                    self._release_speech_model()
-            elif not using_chatterbox:
+            if using_qwen3:
+                self._release_speech_model(keep_qwen=True)
+            elif using_chatterbox:
+                self._release_speech_model(keep_chatterbox=True)
+            elif using_tensorrt:
+                self._release_speech_model()
+            else:
+                qwen3_tts.release_worker()
+                chatterbox.release_worker()
                 key = (
                     checkpoint or "",
                     vocabulary,
@@ -898,6 +984,22 @@ class StudioService(StoryTools, LocalTools):
                     chatterbox.synthesize(
                         python, spoken_text, reference, language, settings["device"], source, cancel_event=cancel_event
                     )
+                elif using_qwen3:
+                    update_progress(True, 8, "Carregando o Qwen3-TTS e sintetizando o áudio.")
+                    qwen3_tts.synthesize(
+                        python,
+                        spoken_text,
+                        reference,
+                        transcript or "",
+                        language,
+                        settings["device"],
+                        source,
+                        model_id=model_id,
+                        offline=bool(data.get("offline")),
+                        cancel_event=cancel_event,
+                        on_status=lambda percent, message: update_progress(True, percent, message),
+                        on_log=on_log,
+                    )
                 elif using_tensorrt:
                     if not transcript or not transcript.strip():
                         raise ValueError("Para usar TensorRT, selecione uma voz salva com transcrição ou informe o texto do áudio de referência.")
@@ -925,7 +1027,9 @@ class StudioService(StoryTools, LocalTools):
                 if not source.exists():
                     raise RuntimeError("O modelo não produziu o arquivo de áudio.")
                 update_progress(True, 92, "Finalizando e exportando o áudio.")
-                self._export_generated_audio(source, path, output_format, output_quality, remove_noise, stereo)
+                self._export_generated_audio(
+                    source, path, output_format, output_quality, remove_noise, stereo, remove_silence=remove_silence
+                )
             entry = {
                 "id": identifier,
                 "text": text.strip(),
@@ -941,17 +1045,26 @@ class StudioService(StoryTools, LocalTools):
                 "model_name": model_name,
                 "architecture": architecture,
                 "steps": settings["steps"],
-                "backend": "TensorRT-LLM" if using_tensorrt else "Chatterbox" if using_chatterbox else "PyTorch",
+                "backend": (
+                    "TensorRT-LLM"
+                    if using_tensorrt
+                    else "Chatterbox"
+                    if using_chatterbox
+                    else "Qwen3-TTS"
+                    if using_qwen3
+                    else "PyTorch"
+                ),
                 "speed": selected_speed,
                 "format": output_format,
                 "quality": output_quality,
                 "noise_reduction": bool(remove_noise),
+                "remove_silence": bool(remove_silence),
                 "stereo": bool(stereo),
                 "created_at": datetime.now(timezone.utc).isoformat(),
                 "rating": "",
                 "note": "",
             }
-            if using_chatterbox:
+            if using_chatterbox or using_qwen3:
                 entry.update(language=language, steps=None, speed=None)
             update_progress(True, 99, "Finalizando e exportando o áudio.")
             if _part_directory is None:
@@ -990,8 +1103,10 @@ class StudioService(StoryTools, LocalTools):
         noise_reduction,
         stereo,
         *,
+        remove_silence=False,
         language=chatterbox.DEFAULT_LANGUAGE,
         cancel_event=None,
+        on_log=None,
     ):
         if not 1 <= len(parts) <= 100:
             raise ValueError("Separe o roteiro em 1 a 100 trechos.")
@@ -1029,6 +1144,7 @@ class StudioService(StoryTools, LocalTools):
                             model_id,
                             language=language,
                             cancel_event=cancel_event,
+                            on_log=on_log,
                             _part_directory=directory,
                             _part_progress=(index, len(parts)),
                         )
@@ -1043,7 +1159,9 @@ class StudioService(StoryTools, LocalTools):
                 if cancel_event is not None and cancel_event.is_set():
                     raise chatterbox.SynthesisCancelled
                 self.set_generation_status(True, 92, "Finalizando e exportando o áudio.")
-                self._export_generated_audio(joined, target, output_format, output_quality, noise_reduction, stereo)
+                self._export_generated_audio(
+                    joined, target, output_format, output_quality, noise_reduction, stereo, remove_silence=remove_silence
+                )
             self.set_generation_status(True, 98, "Registrando o áudio concluído.")
             entry = {
                 **last,
@@ -1060,6 +1178,7 @@ class StudioService(StoryTools, LocalTools):
                 "format": output_format,
                 "quality": output_quality,
                 "noise_reduction": bool(noise_reduction),
+                "remove_silence": bool(remove_silence),
                 "stereo": bool(stereo),
             }
             for reference, transcript in used_references.items():
@@ -1085,35 +1204,100 @@ class StudioService(StoryTools, LocalTools):
             self._operation.release()
 
     @staticmethod
-    def _export_generated_audio(source, target, output_format, quality, remove_noise, stereo):
+    def _trim_generated_silence(source, target, *, max_pause_ms=260, edge_pad_ms=45, threshold_db=-42.0):
+        """Trim dead silence at edges and compress long internal pauses smoothly without clicks."""
+        audio, sample_rate = sf.read(source, dtype="float32", always_2d=True)
+        total_samples = audio.shape[0]
+        frame_len = max(1, int(sample_rate * 0.010))  # 10 ms analysis frames
+        n_frames = total_samples // frame_len
+        if n_frames < 4:
+            return source
+
+        mono = audio[: n_frames * frame_len].mean(axis=1).reshape(n_frames, frame_len)
+        rms = np.sqrt(np.mean(np.square(mono), axis=1) + 1e-12)
+        rms_db = 20.0 * np.log10(rms)
+        peak_db = float(rms_db.max())
+        if peak_db < -60.0:
+            return source
+
+        thresh_db = min(threshold_db, peak_db - 34.0)
+        active = rms_db > thresh_db
+        if not np.any(active):
+            return source
+
+        # Merge speech islands separated by short natural pauses (<= max_pause_ms)
+        max_pause_frames = max(1, int(round(max_pause_ms / 10.0)))
+        edge_pad_samples = int(sample_rate * edge_pad_ms / 1000.0)
+        half_pause_samples = int(sample_rate * (max_pause_ms / 2.0) / 1000.0)
+        fade_samples = min(int(sample_rate * 0.015), max(1, half_pause_samples // 2))
+
+        active_idx = np.flatnonzero(active)
+        splits = np.flatnonzero(np.diff(active_idx) > max_pause_frames) + 1
+        groups = np.split(active_idx, splits)
+
+        segments = []
+        for idx, group in enumerate(groups):
+            start_s = int(group[0]) * frame_len
+            end_s = min(total_samples, int(group[-1] + 1) * frame_len)
+            lead = edge_pad_samples if idx == 0 else half_pause_samples
+            trail = edge_pad_samples if idx == len(groups) - 1 else half_pause_samples
+            seg_start = max(0, start_s - lead)
+            seg_end = min(total_samples, end_s + trail)
+            if seg_end > seg_start:
+                segments.append(audio[seg_start:seg_end].copy())
+
+        if not segments:
+            return source
+
+        out = segments[0]
+        for seg in segments[1:]:
+            xfade = min(fade_samples, len(out) // 2, len(seg) // 2)
+            if xfade > 1:
+                t = np.linspace(0.0, np.pi, xfade, dtype=np.float32)[:, None]
+                fade_out = 0.5 * (1.0 + np.cos(t))
+                fade_in = 1.0 - fade_out
+                blended = out[-xfade:] * fade_out + seg[:xfade] * fade_in
+                out = np.concatenate([out[:-xfade], blended, seg[xfade:]], axis=0)
+            else:
+                out = np.concatenate([out, seg], axis=0)
+
+        sf.write(target, out, sample_rate, subtype="PCM_24")
+        return target
+
+    @staticmethod
+    def _export_generated_audio(source, target, output_format, quality, remove_noise, stereo, *, remove_silence=False):
         """Apply requested container, encoding quality, and optional output processing."""
         bitrates = {"high": "320k", "standard": "192k", "compact": "128k"}
         subtypes = {"high": "PCM_24", "standard": "PCM_16", "compact": "PCM_16"}
         sample_rates = {"high": 24000, "standard": 24000, "compact": 16000}
         filtered = source
         ffmpeg = shutil.which("ffmpeg")
+        if remove_silence:
+            filtered = StudioService._trim_generated_silence(filtered, source.with_name("trimmed.wav"))
         if remove_noise:
             if not ffmpeg:
                 raise ValueError("Instale o FFmpeg para ativar a redução de ruído.")
-            filtered = source.with_name("denoised.wav")
+            denoised = source.with_name("denoised.wav")
             result = subprocess.run(
                 [
                     ffmpeg,
                     "-nostdin",
                     "-y",
                     "-i",
-                    str(source),
+                    str(filtered),
                     "-af",
                     "afftdn=nr=10",
                     "-c:a",
                     "pcm_s24le",
-                    str(filtered),
+                    str(denoised),
                 ],
                 capture_output=True,
                 text=True,
+                timeout=300,
             )
             if result.returncode:
                 raise ValueError("O FFmpeg não conseguiu reduzir o ruído deste áudio.")
+            filtered = denoised
 
         if output_format == "mp3":
             if not ffmpeg:
@@ -1138,6 +1322,7 @@ class StudioService(StoryTools, LocalTools):
                 ],
                 capture_output=True,
                 text=True,
+                timeout=300,
             )
             if result.returncode:
                 raise ValueError("Não foi possível exportar o áudio em MP3. Confira o FFmpeg instalado.")
@@ -1192,14 +1377,15 @@ class StudioService(StoryTools, LocalTools):
                 add_use(transcript.get(field), "Transcrição")
 
         allowed_suffixes = {".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac", ".srt", ".txt"}
+        seen = set()
         result = []
-        paths = {path.resolve() for root in (self.outputs, self.uploads) for path in root.rglob("*") if path.is_file()}
-        paths.update(Path(value).resolve() for value in data.get("external_assets", []) if Path(value).is_file())
-        for path in paths:
-            if path.suffix.lower() not in allowed_suffixes:
-                continue
-            roles = uses.get(str(path.resolve()), [])
-            if path.parent.name == "music-library":
+
+        def _append_entry(resolved_str, name, parent_name, suffix, size, mtime):
+            if resolved_str in seen:
+                return
+            seen.add(resolved_str)
+            roles = uses.get(resolved_str, [])
+            if parent_name == "music-library":
                 category = "Música de fundo"
             elif any(role.startswith("Voz:") for role in roles):
                 category = "Referência salva"
@@ -1207,22 +1393,59 @@ class StudioService(StoryTools, LocalTools):
                 category = "Áudio gerado"
             elif any(role.startswith("Recorte de áudio") for role in roles):
                 category = "Áudio editado"
-            elif path.suffix.lower() in (".srt", ".txt"):
+            elif suffix in (".srt", ".txt"):
                 category = "Legenda ou texto"
             else:
                 category = "Upload de áudio"
-            stat = path.stat()
             result.append(
                 {
-                    "path": str(path),
-                    "name": path.name,
+                    "path": resolved_str,
+                    "name": name,
                     "category": category,
-                    "size": stat.st_size,
-                    "modified": stat.st_mtime,
+                    "size": size,
+                    "modified": mtime,
                     "uses": roles,
                 }
             )
-        return sorted(result, key=lambda item: item["modified"], reverse=True)
+
+        def _scan_dir(directory, parent_name):
+            try:
+                with os.scandir(directory) as entries:
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                _scan_dir(entry.path, entry.name)
+                            elif entry.is_file(follow_symlinks=True):
+                                name = entry.name
+                                dot = name.rfind(".")
+                                if dot == -1:
+                                    continue
+                                suffix = name[dot:].lower()
+                                if suffix not in allowed_suffixes:
+                                    continue
+                                stat = entry.stat(follow_symlinks=True)
+                                resolved = os.path.realpath(entry.path) if entry.is_symlink() else entry.path
+                                _append_entry(resolved, name, parent_name, suffix, stat.st_size, stat.st_mtime)
+                        except OSError:
+                            continue
+            except OSError:
+                return
+
+        for root in (self.outputs.resolve(), self.uploads.resolve()):
+            _scan_dir(str(root), root.name)
+
+        for value in data.get("external_assets", []):
+            try:
+                ext_path = Path(value).resolve()
+                suffix = ext_path.suffix.lower()
+                if suffix in allowed_suffixes and ext_path.is_file():
+                    stat = ext_path.stat()
+                    _append_entry(str(ext_path), ext_path.name, ext_path.parent.name, suffix, stat.st_size, stat.st_mtime)
+            except OSError:
+                continue
+
+        result.sort(key=lambda item: item["modified"], reverse=True)
+        return result
 
     def audio_waveform(self, source, points=180, analyze=False):
         """Return a compact peak envelope and duration for an audio-library preview."""
@@ -1293,7 +1516,7 @@ class StudioService(StoryTools, LocalTools):
         with self._storage:
             keys = self._review_keys()
             keys[provider] = key
-            self._write_json(self.home / "review-credentials.json", keys)
+            self._write_json(self.home / "review-credentials.json", keys, private=True)
 
     def review_api_key(self, provider):
         from f5_tts.studio.script_review import PROVIDERS
@@ -1469,6 +1692,9 @@ class StudioService(StoryTools, LocalTools):
                             "Esta referência está em uso por uma narração ou história. Troque a voz nesses projetos antes de apagá-la."
                         )
                 data["voices"] = [voice for voice in data.get("voices", []) if voice["id"] not in removed_voice_ids]
+                data["reference_library"] = [
+                    item for item in data.get("reference_library", []) if not matches(item.get("path"))
+                ]
                 data["history"] = [entry for entry in data.get("history", []) if not matches(entry.get("path"))]
                 data["audio_edits"] = [edit for edit in data.get("audio_edits", []) if not matches(edit.get("path"))]
                 for project in data.get("narrations", []):
@@ -1488,12 +1714,10 @@ class StudioService(StoryTools, LocalTools):
                     if len(kept) != len(project.get("clips", [])):
                         project["clips"] = kept
                         project["revision"] = int(project.get("revision", 0)) + 1
+                external_assets = {str(Path(item).resolve()) for item in data.get("external_assets", [])}
+                if target in external_assets:
+                    data["external_assets"] = sorted(external_assets - {target})
                 self.write(data)
-            external_assets = {str(Path(item).resolve()) for item in data.get("external_assets", [])}
-            if target in external_assets:
-                data["external_assets"] = sorted(external_assets - {target})
-                with self._storage:
-                    self.write(data)
             path.unlink()
             return size
         finally:

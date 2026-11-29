@@ -802,15 +802,17 @@ def register_youtube_studio(service, shell, action):
             def credential_dialog():
                 with ui.dialog() as dialog, ui.card().classes("studio-card w-full max-w-lg"):
                     key = ui.input(t("Chave da YouTube Data API"), password=True, password_toggle_button=True).props(
-                        "outlined"
+                        "outlined autocomplete=off"
                     )
 
                     async def store_key():
                         if key.value:
                             await action(
-                                service._write_json,
-                                service.home / "youtube-credentials.json",
-                                {"data_api_key": key.value.strip()},
+                                lambda: service._write_json(
+                                    service.home / "youtube-credentials.json",
+                                    {"data_api_key": key.value.strip()},
+                                    private=True,
+                                )
                             )
                             dialog.close()
                             ui.notify(t("Chave salva localmente."), type="positive")

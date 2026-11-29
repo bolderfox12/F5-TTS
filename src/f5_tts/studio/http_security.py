@@ -6,9 +6,16 @@ from nicegui import Client, ui
 from starlette.responses import PlainTextResponse
 
 
-LOOPBACK_HOST = re.compile(r"(?:localhost|127\.0\.0\.1)(?::[0-9]{1,5})?", re.IGNORECASE)
+LOOPBACK_HOST = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?", re.IGNORECASE)
 UPLOAD_ROUTE = re.compile(r"/_nicegui/client/([^/]+)/upload/([0-9]+)")
 MULTIPART_OVERHEAD = 1024**2
+SECURITY_HEADERS = (
+    (b"x-content-type-options", b"nosniff"),
+    (b"x-frame-options", b"DENY"),
+    (b"referrer-policy", b"no-referrer"),
+    (b"permissions-policy", b"camera=(), geolocation=(), payment=()"),
+    (b"cross-origin-resource-policy", b"same-origin"),
+)
 
 
 class StudioBrowserBoundary:
@@ -21,7 +28,7 @@ class StudioBrowserBoundary:
 
         headers = scope["headers"]
         hosts = [value.decode("latin-1").lower() for name, value in headers if name == b"host"]
-        origins = [value.decode("latin-1") for name, value in headers if name == b"origin"]
+        origins = [value.decode("latin-1").lower() for name, value in headers if name == b"origin"]
         if len(hosts) != 1 or not LOOPBACK_HOST.fullmatch(hosts[0]):
             return await self.reject(scope, receive, send, 400, "Studio requires a loopback host.")
         if origins and origins != [f"http://{hosts[0]}"]:
@@ -41,6 +48,19 @@ class StudioBrowserBoundary:
                 return await self.reject(scope, receive, send, 411, "Upload length is required.")
             if len(lengths[0]) > 12 or int(lengths[0]) > maximum:
                 return await self.reject(scope, receive, send, 413, "Upload exceeds the size limit.")
+
+        if scope["type"] == "http":
+            async def send_with_security_headers(message):
+                if message["type"] == "http.response.start":
+                    existing = list(message.get("headers", []))
+                    names = {name.lower() for name, _ in existing}
+                    for header_name, header_value in SECURITY_HEADERS:
+                        if header_name not in names:
+                            existing.append((header_name, header_value))
+                    message = {**message, "headers": existing}
+                await send(message)
+
+            return await self.app(scope, receive, send_with_security_headers)
 
         return await self.app(scope, receive, send)
 

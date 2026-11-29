@@ -1,11 +1,20 @@
 # Guia do F5 Studio
 
-O F5 Studio roda localmente. Você pode gerar voz em WAV ou MP3, guardar referências, narrar
-histórias com vozes por personagem, transcrever e traduzir legendas, dublar vídeos com IA
-ou gravação humana, editar a montagem e ajustar checkpoints F5-TTS para inferência.
+O **F5 Studio** roda localmente no navegador (`http://127.0.0.1:7862`) com interface moderna em **7 idiomas** (`pt-BR`, `en-US`, `es`, `fr`, `de`, `zh-CN`, `ja`), temas **Escuro Pro** e **Claro Editorial**, **Omni-Console central de IA** (Ollama local, Gemini, OpenAI GPT e Claude) e aceleração por **CUDA Graph**.
+
+Você pode gerar voz instantaneamente em WAV ou MP3, gerenciar referências e modelos personalizados, narrar histórias com vozes por personagem, transcrever e traduzir legendas, dublar vídeos com IA ou gravação humana (ADR), editar a montagem na timeline e treinar checkpoints F5-TTS.
+
+### Documentação complementar
+
+- [Arquitetura e mapa de rotas](arquitetura.md)
+- [Console Central de IA (Ollama, Gemini, GPT e Claude)](console-ia.md)
+- [Performance e otimizações de GPU/CPU](otimizacoes-gpu.md)
+- [Arquitetura de segurança](seguranca.md)
+
+### Neste guia
 
 - [Instalação e atualização](#instalação-e-atualização)
-- [Primeiro áudio](#primeiro-áudio)
+- [Painel inicial e primeiro áudio](#primeiro-áudio)
 - [Dublagem de vídeo](#dublagem-de-vídeo)
 - [Editor de vídeo avançado](#editor-de-vídeo-avançado)
 - [Treinamento de voz](#treinamento-de-voz)
@@ -17,13 +26,13 @@ ou gravação humana, editar a montagem e ajustar checkpoints F5-TTS para infer�
 ## Instalação e atualização
 
 A instalação de referência usa Python 3.15, FFmpeg com FFprobe e ambientes separados
-para o Studio, Chatterbox e Demucs. Consulte os comandos para Linux/WSL2 e Windows
-PowerShell no [README](../README.md#instalação).
+para o Studio, Chatterbox, Qwen3-TTS e Demucs. Consulte os comandos para Linux/WSL2 e Windows
+PowerShell no [README](../README.md#instalação-rápida).
 
 O launcher `bash iniciar-studio.sh` usa `.studio/interface-python315` e inicia em
-[http://127.0.0.1:7862](http://127.0.0.1:7862). Para apontá-lo para outro ambiente
-Python 3.15 com o Studio instalado, defina `F5_STUDIO_UI_PYTHON`. O comando também
-aceita `--no-browser`, `--port` e `--workspace`.
+[http://127.0.0.1:7862](http://127.0.0.1:7862) abrindo direto no **Painel inicial** (`/`).
+Para apontá-lo para outro ambiente Python 3.15 com o Studio instalado, defina `F5_STUDIO_UI_PYTHON`.
+O comando aceita `--no-browser`, `--port` e `--workspace`.
 
 Ao atualizar, mantenha o mesmo workspace para preservar montagens, biblioteca,
 modelos e histórico. Prepare os dados e faça inferência em CPU ou, conforme o modelo,
@@ -32,15 +41,16 @@ treinamento completo, use um clone editável.
 
 ## Primeiro áudio
 
-Em **Configurações**, escolha **NVIDIA / CUDA** e defina **Precisão na GPU**
-como **FP16** ou **FP32**. A opção vale para o F5-TTS compatível em CUDA.
+Em **Configurações** (`/settings`), escolha **NVIDIA / CUDA**, mantenha **Equilibrado · 32 etapas**
+(ou 16/48 conforme sua preferência) e defina **Precisão na GPU** como **FP16** ou **FP32**.
+Você também pode adicionar/remover checkpoints diretamente na aba **Modelos (Adicionar / Remover)**
+ou na página dedicada **Meus modelos** (`/models`), além de trocar o idioma da interface no cabeçalho superior.
 
-1. Abra **Criar áudio** e grave, envie ou selecione uma referência em **Minhas vozes**.
-2. Informe a transcrição exata da referência para pular a transcrição automática.
-3. Selecione o modelo, digite a frase, gere e confira o resultado antes de exportar.
-4. Use **Histórico** para recuperar os áudios e **Biblioteca de áudios** para localizar, cortar ou
-   organizar arquivos. **Histórias e personagens** permite atribuir voz e modelo por personagem.
-   **Projetos de narração** trabalha com blocos e exporta áudio e legendas.
+1. No **Painel inicial** (`/`), use o modo **Fala instantânea** para sintetizar imediatamente ou use **Assistente IA / Criar Voz com IA** com Ollama, Gemini, GPT ou Claude.
+2. Para controles completos de síntese, abra **Criar áudio** (`/create`) e grave, envie ou selecione uma referência em **Minhas vozes** (`/voices`, onde também é possível excluir vozes salvas e áudios de referência enviados).
+3. Informe a transcrição exata da referência para pular a transcrição automática.
+4. Selecione o modelo (`modelo em português`, `F5-TTS`, `Chatterbox Multilingual V3` ou `Qwen3-TTS`), digite a frase, gere e confira o resultado no **Player Dock** antes de exportar.
+5. Use **Histórico** (`/history`) para recuperar áudios e **Biblioteca de arquivos** (`/files`) para buscar instantaneamente, cortar em WAV, organizar em pastas ou apagar arquivos individualmente e em lote. **Histórias e elenco** (`/stories`) permite atribuir voz e modelo por personagem; **Projetos de narração** (`/projects`) trabalha com blocos e exporta áudio e legendas.
 
 Uma voz salva reúne a referência e a transcrição. O modelo selecionado determina os pesos usados
 para sintetizar o áudio e influencia a pronúncia do idioma.
@@ -185,6 +195,8 @@ aberto para manter vídeo, roteiro, áudios de IA e takes.
 
 1. Envie um MP4, MOV, MKV ou WebM de até 500 MB. Selecione o idioma original
    e um modelo de transcrição. Whisper Small e Whisper Turbo rodam localmente.
+   O backend faster-whisper é opcional (`faster_whisper==0.10.1`); quando não está
+   instalado ou não inicializa, o Studio registra a informação e usa Transformers.
    **Gemini · transcrição e personagens** envia o áudio extraído ao Google e
    reutiliza a chave Gemini do Studio ou aceita uma chave para a sessão.
    **Revisar trechos sem transcrição** faz uma segunda passada em intervalos
@@ -193,7 +205,9 @@ aberto para manter vídeo, roteiro, áudios de IA e takes.
    vídeo original aparece após o envio.
 2. Clique em **Transcrever e separar vozes**. Revise o texto e corrija o número
    do personagem em cada fala. Ouça a amostra original de cada personagem e
-   escolha outro trecho de referência, se necessário.
+   escolha outro trecho de referência, se necessário. A diarização Sortformer é
+   uma opção independente e precisa de seu runtime isolado; a alternativa existente
+   continua disponível. É possível reanalisar falantes preservando texto e ajustes.
 3. Escolha o idioma de destino e o modelo de dublagem. O Chatterbox
    Multilingual V3 usa as referências originais para sintetizar a fala de cada
    personagem. Você também pode selecionar um modelo de voz registrado no Studio

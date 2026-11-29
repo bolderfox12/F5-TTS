@@ -2,13 +2,15 @@
 
 import argparse
 import json
+from collections import deque
+from datetime import datetime
 from pathlib import Path
 from threading import Event
 
 from nicegui import app, run, ui
 
 from f5_tts.audio import local_audio_input
-from f5_tts.studio import chatterbox_backend as chatterbox
+from f5_tts.studio import chatterbox_backend as chatterbox, qwen3_tts_backend as qwen3_tts
 from f5_tts.studio.ai_console import creative_consoles
 from f5_tts.studio.audio_cleanup_page import register_audio_cleanup_page
 from f5_tts.studio.audio_timeline import AudioTimeline
@@ -56,10 +58,12 @@ body { background: #f3f6f8; color: #172c37; font-family: Inter, system-ui, sans-
 """
 
 
-def register_pages(service):
+def register_pages(service, *, shell_factory=None, custom_pages=None):
     app.add_middleware(StudioBrowserBoundary)
     t = service.translate_ui
     app.on_shutdown(service.stop_training)
+    app.on_shutdown(qwen3_tts.release_worker)
+    app.on_shutdown(chatterbox.release_worker)
 
     async def action(fn, *args, **kwargs):
         try:
@@ -213,20 +217,59 @@ def register_pages(service):
             on_rejected=lambda: ui.notify(t("Arquivo recusado. O limite é 100 MB por arquivo."), type="warning"),
         ).props('accept=".wav,.mp3,.flac,.ogg,.m4a,.aac"').classes("w-full")
 
+    if shell_factory is None and custom_pages is None:
+        from f5_tts.studio.ui_v2 import make_shell_v2, register_v2_custom_pages
+
+        shell_factory = lambda svc: make_shell_v2(svc, classic_port=None)
+        custom_pages = register_v2_custom_pages
+
+    if shell_factory is not None:
+        shell = shell_factory(service)
+
     register_local_pages(service, shell, action, audio_upload)
     register_video_dubbing_page(service, shell, action)
     register_audio_cleanup_page(service, shell, action)
     register_montage_page(service, shell, action)
     register_youtube_studio(service, shell, action)
-    register_model_pages(service, shell, action)
+    if custom_pages is None:
+        register_model_pages(service, shell, action)
     register_story_pages(service, shell, action)
     register_training_pages(service, shell, action, audio_upload)
-    register_file_pages(service, shell, action)
+    if custom_pages is None:
+        register_file_pages(service, shell, action)
     register_music_library_page(service, shell, action)
 
-    @ui.page("/")
+    @ui.page("/create")
     def create_audio():
         paths, generated = [], {}
+        activity_events = deque(maxlen=300)
+        last_progress_event = {"message": None, "bucket": None}
+
+        def add_activity_line(stamp, message, kind="info"):
+            color = {"error": "#fca5a5", "success": "#86efac", "warning": "#fde68a"}.get(kind, "#ccfbf1")
+            with activity_log:
+                ui.label(f"[{stamp}] {message}").style(
+                    f"color: {color} !important; white-space: pre-wrap; overflow-wrap: anywhere;"
+                ).classes("w-full font-mono text-xs")
+            activity_scroll.scroll_to(percent=1.0)
+
+        def record_generation_activity(message, kind="info"):
+            entry = (datetime.now().strftime("%H:%M:%S"), message, kind)
+            was_full = len(activity_events) == activity_events.maxlen
+            activity_events.append(entry)
+            if was_full:
+                activity_log.clear()
+                for old_entry in activity_events:
+                    add_activity_line(*old_entry)
+            else:
+                add_activity_line(*entry)
+
+        def clear_generation_activity():
+            activity_events.clear()
+            activity_log.clear()
+            last_progress_event.update(message=None, bucket=None)
+            record_generation_activity(t("Console limpo."))
+
         with shell("Criar áudio"):
             with ui.column().classes("studio-hero w-full gap-2"):
                 ui.label(t("DÊ VOZ ÀS SUAS IDEIAS")).classes("text-xs tracking-widest opacity-75")
@@ -836,10 +879,12 @@ def register_pages(service):
                     output_quality.on_value_change(explain_quality)
                     explain_quality()
                     with ui.row().classes("w-full gap-5 flex-wrap"):
+                        remove_silence = ui.checkbox(t("Remover espaços vazios (silêncios longos)"), value=False)
                         remove_noise = ui.checkbox(t("Reduzir ruído constante no áudio"), value=False)
                         stereo = ui.checkbox(t("Exportar em estéreo"), value=False)
                     ui.label(
                         t(
+                            "Remover espaços vazios apara silêncios no início, fim e pausas longas (> 0,26 s) antes de concluir o áudio. "
                             "O estéreo duplica a voz mono nos dois canais. A redução de ruído pode alterar o timbre; use-a só se notar chiado constante."
                         )
                     ).classes("text-xs studio-muted")
@@ -851,10 +896,23 @@ def register_pages(service):
                             cancel_event.set()
                             cancel_button.disable()
                             status.set_text(t("Cancelando síntese…"))
+                            record_generation_activity(t("Cancelamento solicitado."), "warning")
+
+                    async def run_generation(fn, *args, **kwargs):
+                        try:
+                            return await run.io_bound(fn, *args, **kwargs)
+                        except chatterbox.SynthesisCancelled:
+                            return None
+                        except Exception as error:
+                            detail = f"{type(error).__name__}: {error}"
+                            record_generation_activity(t("Falha na geração: {value_0}", value_0=detail), "error")
+                            ui.notify(t(str(error)), type="negative", close_button=True, timeout=10000)
+                            return None
 
                     async def generate():
                         nonlocal cancel_event
                         button.disable()
+                        record_generation_activity(t("Solicitação de geração recebida."))
                         try:
                             if automatic_review.value and review_state["reviewed"] != review_identity():
                                 if review_state["pending"] == review_identity() or not await review_script():
@@ -872,30 +930,45 @@ def register_pages(service):
                             cancel_event = Event()
                             cancel_button.enable()
                             cancel_button.set_visibility(True)
+                            record_generation_activity(
+                                t("Iniciando síntese com {value_0} caracteres.", value_0=len(text.value.strip()))
+                            )
                             if reference_turns_enabled.value:
                                 try:
                                     parts = selected_reference_turns()
                                 except ValueError as error:
                                     status.set_text(t(str(error)))
                                     return
-                                result = await action(
+                                result = await run_generation(
                                     service.generate_reference_turns,
                                     parts,
                                     *settings,
+                                    remove_silence=remove_silence.value,
                                     language=chatterbox_language.value,
                                     cancel_event=cancel_event,
+                                    on_log=lambda message: service.set_generation_status(
+                                        True,
+                                        service.generation_status()["percent"],
+                                        f"Qwen3-TTS · {message}",
+                                    ),
                                 )
                             else:
-                                result = await action(
+                                result = await run_generation(
                                     service.generate,
                                     text.value,
                                     paths[-1] if paths else None,
                                     reference_text.value,
                                     voice.value,
                                     *settings,
+                                    remove_silence=remove_silence.value,
                                     language=chatterbox_language.value,
                                     speech_speed=speech_speed.value,
                                     cancel_event=cancel_event,
+                                    on_log=lambda message: service.set_generation_status(
+                                        True,
+                                        service.generation_status()["percent"],
+                                        f"Qwen3-TTS · {message}",
+                                    ),
                                 )
                             if result:
                                 await refresh_recent()
@@ -911,10 +984,17 @@ def register_pages(service):
                                         value_0=output_format.value.upper(),
                                     )
                                 )
+                                record_generation_activity(
+                                    t("Áudio gerado e salvo: {value_0}", value_0=result.get("path", "")), "success"
+                                )
                             elif cancel_event.is_set():
                                 status.set_text(t("Síntese cancelada."))
+                                record_generation_activity(t("Síntese cancelada pelo usuário."), "warning")
                             else:
                                 status.set_text(t("Geração não concluída. Confira a mensagem e tente novamente."))
+                                record_generation_activity(
+                                    t("Geração não concluída; consulte o erro registrado no console."), "error"
+                                )
                         finally:
                             cancel_event = None
                             cancel_button.set_visibility(False)
@@ -1016,6 +1096,20 @@ def register_pages(service):
                             )
                         ).classes("text-xs studio-muted")
 
+                        with ui.expansion(t("Console de atividades"), icon="terminal").classes("w-full"):
+                            with ui.row().classes("w-full items-center justify-between"):
+                                ui.label(t("Etapas, progresso e erros da geração.")).classes("text-xs studio-muted")
+                                ui.button(
+                                    t("Limpar log"), icon="delete_sweep", on_click=clear_generation_activity
+                                ).props("flat dense no-caps")
+                            with ui.scroll_area().classes("w-full h-52 rounded-lg p-3 font-mono text-xs") as activity_scroll:
+                                activity_scroll.style(
+                                    "background: #020617; color: #ccfbf1; border: 1px solid #334155; "
+                                    "scrollbar-gutter: stable;"
+                                )
+                                activity_log = ui.column().classes("w-full gap-1")
+                        record_generation_activity(t("Console pronto."))
+
                         async def update_generation_display():
                             progress = service.generation_status()
                             generation_bar.set_value(progress["percent"] / 100)
@@ -1026,6 +1120,20 @@ def register_pages(service):
                                     value_1=f"{progress['percent']:.0f}",
                                 )
                             )
+                            bucket = int(progress["percent"] // 5)
+                            if (
+                                progress["message"] != last_progress_event["message"]
+                                or bucket != last_progress_event["bucket"]
+                            ):
+                                record_generation_activity(
+                                    t(
+                                        "{value_0}% · {value_1}",
+                                        value_0=f"{progress['percent']:.0f}",
+                                        value_1=t(progress["message"]),
+                                    ),
+                                    "success" if progress["percent"] >= 100 else "info",
+                                )
+                                last_progress_event.update(message=progress["message"], bucket=bucket)
                             if not progress["running"]:
                                 return
                             metrics = await run.io_bound(service.system_metrics)
@@ -1075,6 +1183,10 @@ def register_pages(service):
                                 "O modelo original é voltado a inglês e chinês; português depende do checkpoint e dos dados."
                             )
                         ).classes("text-xs studio-muted")
+
+    if custom_pages is not None:
+        custom_pages(service, shell, action, audio_upload)
+        return
 
     @ui.page("/voices")
     def voices_page():

@@ -634,10 +634,13 @@ class StudioRouteTests(unittest.TestCase):
                 else:
                     self.fail("Studio server did not start:\n" + startup_log.read_text())
                 self.assertEqual(response.status, 200)
-                self.assertIn("Transforme texto em voz", body)
+                self.assertIn("O que vamos criar hoje?", body)
                 for route, expected in [
+                    ("/hub", "O que vamos criar hoje?"),
+                    ("/create", "Transforme texto em voz"),
                     ("/voices", "Suas vozes"),
                     ("/models", "Seus modelos"),
+                    ("/files", "Biblioteca de arquivos"),
                     ("/stories", "Uma história"),
                     ("/training", "Treinamento de voz"),
                     ("/history", "Tudo o que"),

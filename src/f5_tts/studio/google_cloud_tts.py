@@ -63,7 +63,7 @@ def import_credentials(service, raw):
         raise ValueError("Selecione a chave JSON de uma conta de serviço do Google Cloud.") from None
     _service_account(data)
     fields = ("type", "project_id", "private_key_id", "private_key", "client_email", "token_uri")
-    service._write_json(credential_file(service), {key: data[key] for key in fields if key in data})
+    service._write_json(credential_file(service), {key: data[key] for key in fields if key in data}, private=True)
     return True
 
 
@@ -96,7 +96,7 @@ def test_connection(service):
     return True
 
 
-def synthesize(text, language, voice, style, auth, destination):
+def synthesize(text, language, voice, style, auth, destination, *, speaking_rate=1.0):
     from google.auth.exceptions import GoogleAuthError
     from google.auth.transport.requests import Request
 
@@ -115,7 +115,7 @@ def synthesize(text, language, voice, style, auth, destination):
     body = {
         "input": {"text": text, **({"prompt": style} if style else {})},
         "voice": {"languageCode": LOCALES[language], "name": voice, "modelName": CLOUD_MODEL},
-        "audioConfig": {"audioEncoding": "LINEAR16"},
+        "audioConfig": {"audioEncoding": "LINEAR16", "speakingRate": speaking_rate},
     }
     try:
         response = post(

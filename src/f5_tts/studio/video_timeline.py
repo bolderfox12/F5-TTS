@@ -31,7 +31,9 @@ class VideoTimeline(Element, component="video_timeline.js"):
             self._props["originalTracks"] = original
         if dubbed is not None:
             self._props["dubbedTracks"] = dubbed
+        self.update()
 
     def set_range(self, selected):
         start, end = selected if selected else (None, None)
         self._props.update(rangeStart=start, rangeEnd=end)
+        self.update()
